@@ -31,7 +31,9 @@ Everything goes in over ssh as `admin`. Do it with both NAS in the office and th
 
 1. **TS-216.** `ssh admin@192.168.16.188`, then paste all of `paste-ts216.txt`. It writes the script to `/share/CACHEDEV1_DATA/scripts` and sets the cron line (every 30 minutes) in `/etc/config/crontab`.
 2. **nas-trm-u301.** `ssh admin@192.168.16.221`, then paste all of `paste-u301.txt`. It writes both scripts to `/share/ZFS18_DATA/scripts` and sets the cron line (every 8 hours).
-3. **Key from nas-trm-u301 to the TS-216**, once. Still on nas-trm-u301:
+3. **Keys.** Each paste ends by printing two lines. Paste them on the other NAS as admin: they let this NAS's sync key log in there as admin, only from the 10.0.0.x link. Then run the printed `ssh ... true` once on this NAS, answer yes, and check it prints 0.
+
+   Old instructions for jbadmin, no longer needed:
 
    ```sh
    cat ~jbadmin/.ssh/id_*.pub

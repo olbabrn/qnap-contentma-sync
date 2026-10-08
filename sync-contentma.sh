@@ -8,18 +8,26 @@
 # side, and is unchanged on the other side was deleted on purpose. It is moved
 # into .sync-recycle/<run>/ on the other side instead of being copied back.
 # Then push, then pull, as before.
-U=${SYNC_USER:-jbadmin}
-H=$(eval echo ~$U)
-for k in id_ed25519 id_ecdsa id_rsa; do [ -f "$H/.ssh/$k" ] && KEY="$H/.ssh/$k" && break; done
-SSH=${SYNC_SSH:-"ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$H/.ssh/known_hosts -o StrictHostKeyChecking=yes"}
+#
+# Both ends run as admin with a key used only by this sync, so every file can
+# be read and owners are kept as numeric IDs. nas-trm-u301 is in the AD
+# domain: a file that arrives there with a non-AD owner (marketing's files on
+# the TS-216 are root's) is given to $OWNER with group read and write.
+D=$(cd "$(dirname "$0")" && pwd)
+KEY=${SYNC_KEY:-$D/ssh/id_ed25519}
+SSH=${SYNC_SSH:-"ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"}
 RSYNC=${SYNC_RSYNC:-/usr/bin/rsync}
-RHOST=${SYNC_RHOST:-$U@10.0.0.1}
+RHOST=${SYNC_RHOST:-admin@10.0.0.1}
 RDIR=${SYNC_RDIR:-/share/ZFS18_DATA/Data-ContentMA}
 L=${SYNC_LDIR:-/share/CACHEDEV1_DATA/Public}
-# State folder here, and the other side's one (relative to the user's home there).
-S=${SYNC_STATE:-$H/.sync-contentma}
-RS=${SYNC_RSTATE-.sync-contentma}
+# State folder here, and the other side's one.
+S=${SYNC_STATE:-$D/state}
+RS=${SYNC_RSTATE-/share/ZFS18_DATA/scripts/state}
 PING=${SYNC_PING-10.0.0.1}
+# Which side is nas-trm-u301 (remote, local or none), and the AD owner to use.
+FIX=${SYNC_FIX_OWNER-remote}
+OWNER=${SYNC_OWNER:-10022127:10000514}
+AD_MIN=10000001
 # More file deletes than this in one run stops the run (exit 5).
 MAX_DELETE=${SYNC_MAX_DELETE:-1000}
 BIN=.sync-recycle
@@ -29,9 +37,7 @@ EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exc
 RUN=$(date +%Y-%m-%d_%H%M%S)
 T=$S/tmp
 
-# The other side writes its copy of the state in here as $U.
 mkdir -p "$T" || exit 6
-chown "$U" "$S" "$T" 2>/dev/null
 # Keep the log to the last 14 days and at most 10 MB.
 G=$S/sync.log
 if [ -f "$G" ]; then
@@ -99,6 +105,22 @@ EOF
   echo __SYNC_EOF__
 }
 
+# fixown <base> <list>: prints a sh script that gives each listed entry of
+# <base> with a non-AD owner or group to $OWNER, with group read and write.
+fixown() {
+  echo "base='$1'; own='$OWNER'; min=$AD_MIN"
+  cat <<'EOF'
+while IFS= read -r p; do
+  f="$base/${p%/}"
+  [ -e "$f" ] && [ ! -L "$f" ] || continue
+  [ "$(stat -c %u "$f")" -ge "$min" ] && [ "$(stat -c %g "$f")" -ge "$min" ] && continue
+  chown "$own" "$f" && if [ -d "$f" ]; then chmod ug+rwx "$f"; else chmod ug+rw "$f"; fi
+done <<'__SYNC_EOF__'
+EOF
+  cat "$2"
+  echo __SYNC_EOF__
+}
+
 list "$L/" "$T/local" || { log "local listing failed"; exit 3; }
 list "$R" "$T/remote" || { log "remote listing failed"; exit 4; }
 
@@ -138,13 +160,18 @@ else
 fi
 
 # Push first so local edits reach the source before the pull can overwrite them.
-# -rlt without -pgo and -O: jbadmin can't change owner, mode or folder dates
-# of folders that belong to other users, and doesn't need to.
 # A file either copy overwrites is kept in the recycle folder on its side.
 # This saves a file copied in with an old date while the other side has a
-# newer version.
-$RSYNC -rltOuq --partial $EXCL --backup --backup-dir="$BIN/$RUN" -e "$SSH" "$L/" "$R" || { log "push failed"; exit 3; }
-$RSYNC -rltOuq --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" -e "$SSH" "$R" "$L/" || { log "pull failed"; exit 4; }
+# newer version. Owners on nas-trm-u301 are fixed even after a partial copy,
+# since the next run won't copy those files again.
+$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format=%n -e "$SSH" "$L/" "$R" >"$T/pushed"
+rc=$?
+[ "$FIX" = remote ] && [ -s "$T/pushed" ] && fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s
+[ $rc = 0 ] || { log "push failed"; exit 3; }
+$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format=%n -e "$SSH" "$R" "$L/" >"$T/pulled"
+rc=$?
+[ "$FIX" = local ] && [ -s "$T/pulled" ] && fixown "$L" "$T/pulled" | sh -s
+[ $rc = 0 ] || { log "pull failed"; exit 4; }
 
 # New state: what both sides have now.
 : >"$T/state.local"; : >"$T/state.remote"
