@@ -11,5 +11,5 @@ mkdir /tmp/sync-contentma.lock || exit 0
 trap 'rmdir /tmp/sync-contentma.lock' EXIT
 ping -c1 -W3 10.0.0.1 || exit 1
 $SSH jbadmin@10.0.0.1 true || exit 2
-/usr/bin/rsync -aquz --partial -e "$SSH" "$L" "$R" || exit 3
-/usr/bin/rsync -aquz --partial -e "$SSH" "$R" "$L" || exit 4
+/usr/bin/rsync -aqu --partial -e "$SSH" "$L" "$R" || exit 3
+/usr/bin/rsync -aqu --partial -e "$SSH" "$R" "$L" || exit 4
