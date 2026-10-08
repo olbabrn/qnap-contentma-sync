@@ -1,19 +1,24 @@
 #!/bin/sh
 # Two-way sync between this QNAP and 10.0.0.1 (Data-ContentMA).
+# nas-trm-u301 runs the same script the other way round through
+# sync-contentma-u301.sh, so either side can sync when the other is down.
 #
 # Deletes are tracked with a state file: the list of entries both sides had
 # after the last good run. An entry that was in that list, is now gone on one
 # side, and is unchanged on the other side was deleted on purpose. It is moved
 # into .sync-recycle/<run>/ on the other side instead of being copied back.
 # Then push, then pull, as before.
-H=$(eval echo ~jbadmin)
+U=${SYNC_USER:-jbadmin}
+H=$(eval echo ~$U)
 for k in id_ed25519 id_ecdsa id_rsa; do [ -f "$H/.ssh/$k" ] && KEY="$H/.ssh/$k" && break; done
 SSH=${SYNC_SSH:-"ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$H/.ssh/known_hosts -o StrictHostKeyChecking=yes"}
 RSYNC=${SYNC_RSYNC:-/usr/bin/rsync}
-RHOST=${SYNC_RHOST:-jbadmin@10.0.0.1}
+RHOST=${SYNC_RHOST:-$U@10.0.0.1}
 RDIR=${SYNC_RDIR:-/share/ZFS18_DATA/Data-ContentMA}
 L=${SYNC_LDIR:-/share/CACHEDEV1_DATA/Public}
-S=${SYNC_STATE:-/share/CACHEDEV1_DATA/.sync-contentma}
+# State folder here, and the other side's one (relative to the user's home there).
+S=${SYNC_STATE:-$H/.sync-contentma}
+RS=${SYNC_RSTATE-.sync-contentma}
 PING=${SYNC_PING-10.0.0.1}
 # More file deletes than this in one run stops the run (exit 5).
 MAX_DELETE=${SYNC_MAX_DELETE:-1000}
@@ -23,13 +28,36 @@ EXCL="--exclude=/$BIN/ --exclude=/@Recycle/"
 RUN=$(date +%Y-%m-%d_%H%M%S)
 T=$S/tmp
 
+# The other side writes its copy of the state in here as $U.
 mkdir -p "$T" || exit 6
+chown "$U" "$S" "$T" 2>/dev/null
 exec >>"$S/sync.log" 2>&1
 log() { echo "$RUN $*"; }
-mkdir /tmp/sync-contentma.lock 2>/dev/null || exit 0
-trap 'rmdir /tmp/sync-contentma.lock' EXIT
+
+# The lock is held on both NAS, so the two scripts never run at once. A lock
+# older than 12 hours is left over from a killed run or a pulled cable.
+K=${SYNC_LOCK:-/tmp/sync-contentma.lock}
+LOCK="l=$K; "'n=$(date +%s)
+if ! mkdir $l 2>/dev/null; then
+	t=$(cat $l/t 2>/dev/null || echo 0)
+	[ $((n - t)) -gt 43200 ] || exit 1
+	rm -rf $l; mkdir $l || exit 1
+fi
+echo $n >$l/t'
+UNLOCK="rm -rf $K"
+sh -c "$LOCK" || exit 0
+trap 'sh -c "$UNLOCK"' EXIT
 if [ -n "$PING" ]; then ping -c1 -W3 "$PING" >/dev/null || exit 1; fi
 $SSH "$RHOST" true || { log "ssh login failed"; exit 2; }
+$SSH "$RHOST" "$LOCK" || { log "other side is syncing"; exit 0; }
+trap '$SSH "$RHOST" "$UNLOCK"; sh -c "$UNLOCK"' EXIT
+
+# The other side's state is newer if it ran last. Use it.
+if [ -n "$RS" ]; then
+	$RSYNC -tq -e "$SSH" "$RHOST:$RS/state.local" "$RHOST:$RS/state.remote" "$T/" 2>/dev/null &&
+	{ [ ! -f "$S/state.remote" ] || [ "$T/state.local" -nt "$S/state.remote" ]; } &&
+	mv "$T/state.local" "$S/state.remote" && mv "$T/state.remote" "$S/state.local"
+fi
 
 # list <src> <out>: one line per entry, "type<TAB>size<TAB>mtime<TAB>path".
 list() {
@@ -101,9 +129,10 @@ else
 fi
 
 # Push first so local edits reach the source before the pull can overwrite them.
-$RSYNC -aqu --partial $EXCL -e "$SSH" "$L/" "$R" || { log "push failed"; exit 3; }
-# A local file the pull overwrites is kept in the recycle folder. This saves a
-# file copied in with an old date while the other side has a newer version.
+# A file either copy overwrites is kept in the recycle folder on its side.
+# This saves a file copied in with an old date while the other side has a
+# newer version.
+$RSYNC -aqu --partial $EXCL --backup --backup-dir="$BIN/$RUN" -e "$SSH" "$L/" "$R" || { log "push failed"; exit 3; }
 $RSYNC -aqu --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" -e "$SSH" "$R" "$L/" || { log "pull failed"; exit 4; }
 
 # New state: what both sides have now.
@@ -114,4 +143,12 @@ awk -F'\t' -v fl="$T/state.local" -v fr="$T/state.remote" '
 	($4 in lo) && substr(lo[$4], 1, 1) == $1 { print lo[$4] > fl; print > fr }
 ' "$T/local" "$T/remote" || { log "state update failed"; exit 6; }
 mv "$T/state.local" "$S/state.local" && mv "$T/state.remote" "$S/state.remote"
+# Give the other side the same state, with local and remote swapped.
+if [ -n "$RS" ]; then
+	mkdir -p "$T/peer" && cp -p "$S/state.local" "$T/peer/state.remote" && cp -p "$S/state.remote" "$T/peer/state.local" &&
+	$SSH "$RHOST" "mkdir -p $RS/tmp" &&
+	$RSYNC -tq -e "$SSH" "$T/peer/state.local" "$T/peer/state.remote" "$RHOST:$RS/tmp/" &&
+	$SSH "$RHOST" "cd $RS && mv tmp/state.local state.local && mv tmp/state.remote state.remote" ||
+	log "could not copy state to the other side"
+fi
 tail -n 5000 "$S/sync.log" >"$T/log" && cat "$T/log" >"$S/sync.log"
