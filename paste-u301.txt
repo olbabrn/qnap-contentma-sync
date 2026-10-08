@@ -140,11 +140,13 @@ else
 fi
 
 # Push first so local edits reach the source before the pull can overwrite them.
+# -rlt without -pgo and -O: jbadmin can't change owner, mode or folder dates
+# of folders that belong to other users, and doesn't need to.
 # A file either copy overwrites is kept in the recycle folder on its side.
 # This saves a file copied in with an old date while the other side has a
 # newer version.
-$RSYNC -aqu --partial $EXCL --backup --backup-dir="$BIN/$RUN" -e "$SSH" "$L/" "$R" || { log "push failed"; exit 3; }
-$RSYNC -aqu --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" -e "$SSH" "$R" "$L/" || { log "pull failed"; exit 4; }
+$RSYNC -rltOuq --partial $EXCL --backup --backup-dir="$BIN/$RUN" -e "$SSH" "$L/" "$R" || { log "push failed"; exit 3; }
+$RSYNC -rltOuq --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" -e "$SSH" "$R" "$L/" || { log "pull failed"; exit 4; }
 
 # New state: what both sides have now.
 : >"$T/state.local"; : >"$T/state.remote"
