@@ -8,7 +8,7 @@ Each run pushes local changes to the other side, then pulls. With `rsync -u` the
 
 ## Deletes
 
-After each good run the script saves what both sides have in `~jbadmin/.sync-contentma/state.local` and `state.remote`, and copies the same list (swapped) to the other NAS. Whichever NAS runs next starts from the newest list. On the next run, a file that was in that list, is now missing on one side, and is unchanged on the other side counts as deleted. It is moved to `.sync-recycle/<date_time>/` in the share root on the other side, keeping its folder path. Folders that become empty that way are removed.
+After each good run the script saves what both sides have in `scripts/state/state.local` and `state.remote`, and copies the same list (swapped) to the other NAS. Whichever NAS runs next starts from the newest list. On the next run, a file that was in that list, is now missing on one side, and is unchanged on the other side counts as deleted. It is moved to `.sync-recycle/<date_time>/` in the share root on the other side, keeping its folder path. Folders that become empty that way are removed.
 
 So a file deleted on the TS-216 while it was away is moved to the recycle folder on 10.0.0.1 when it is back, and the other way round.
 
@@ -19,7 +19,11 @@ So a file deleted on the TS-216 while it was away is moved to the recycle folder
 - More than 1000 file deletes in one run, or one side with no files at all, stops the run with exit code 5 and syncs nothing. Check that both shares are mounted. To let a large delete through once, run `SYNC_ALLOW_MASS_DELETE=1 /share/CACHEDEV1_DATA/scripts/sync-contentma.sh`.
 - To start over, delete `state.local` and `state.remote` on both NAS. The next run then works like the first one.
 
-The log is `~jbadmin/.sync-contentma/sync.log` on each NAS. It lists every recycled file and why a run stopped. `local` lines are files on that NAS, `remote` lines are files on the other one.
+The log is `scripts/state/sync.log` on each NAS (`/share/CACHEDEV1_DATA/scripts` on the TS-216, `/share/ZFS18_DATA/scripts` on nas-trm-u301). It keeps the last 14 days and at most 10 MB. It lists every recycled file and why a run stopped. `local` lines are files on that NAS, `remote` lines are files on the other one.
+
+## Logins and owners
+
+Each NAS logs in to the other as `admin` with its own key in `scripts/ssh/`, accepted there only from 10.0.0.x. Owner IDs are copied as numbers. nas-trm-u301 is in the AD domain JBNET; a file that arrives there owned by a non-AD user (marketing's files on the TS-216 belong to root) is given to `10022127:10000514` (svc-contentma-sync / Domänen-Benutzer) with group read and write, so AD users can open it.
 
 ## Lock
 
@@ -33,20 +37,7 @@ Everything goes in over ssh as `admin`. Do it with both NAS in the office and th
 2. **nas-trm-u301.** `ssh admin@192.168.16.221`, then paste all of `paste-u301.txt`. It writes both scripts to `/share/ZFS18_DATA/scripts` and sets the cron line (every 8 hours).
 3. **Keys.** Each paste ends by printing two lines. Paste them on the other NAS as admin: they let this NAS's sync key log in there as admin, only from the 10.0.0.x link. Then run the printed `ssh ... true` once on this NAS, answer yes, and check it prints 0.
 
-   Old instructions for jbadmin, no longer needed:
-
-   ```sh
-   cat ~jbadmin/.ssh/id_*.pub
-   ```
-
-   Append that line to `~jbadmin/.ssh/authorized_keys` on the TS-216. Then on nas-trm-u301 accept the TS-216 host key once and check the login works without a password:
-
-   ```sh
-   ssh -i ~jbadmin/.ssh/id_ed25519 -o UserKnownHostsFile=~jbadmin/.ssh/known_hosts jbadmin@10.0.0.101 true; echo $?
-   ```
-
-   Use the key file name `ls ~jbadmin/.ssh/` shows. It must print 0.
-4. **First run**, by hand on the TS-216: `/share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?`, then `tail ~jbadmin/.sync-contentma/sync.log`. It prints 0 and builds the file list. Deletes sync from the next run on.
+4. **First run**, by hand on the TS-216: `/share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?`, then `tail /share/CACHEDEV1_DATA/scripts/state/sync.log`. It prints 0 and builds the file list. Deletes sync from the next run on.
 
 To update later, paste the new `paste-*.txt` again. `install.sh` replaces the old sync line in `/etc/config/crontab` and keeps everything else; the previous file is saved as `/etc/config/crontab.bak`. After a firmware update, check with `crontab -l | grep sync-contentma`, and paste again if the line is gone.
 
