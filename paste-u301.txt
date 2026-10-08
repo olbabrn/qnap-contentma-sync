@@ -26,14 +26,22 @@ PING=${SYNC_PING-10.0.0.1}
 MAX_DELETE=${SYNC_MAX_DELETE:-1000}
 BIN=.sync-recycle
 R=$RHOST:$RDIR/
-EXCL="--exclude=/$BIN/ --exclude=/@Recycle/"
+# QNAP's own folders: recycle bin, snapshots, thumbnails, upload cache.
+EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
 RUN=$(date +%Y-%m-%d_%H%M%S)
 T=$S/tmp
 
 # The other side writes its copy of the state in here as $U.
 mkdir -p "$T" || exit 6
 chown "$U" "$S" "$T" 2>/dev/null
-exec >>"$S/sync.log" 2>&1
+# Keep the log to the last 14 days and at most 10 MB.
+G=$S/sync.log
+if [ -f "$G" ]; then
+  CUT=$(date -d "@$(($(date +%s) - 14 * 86400))" +%Y-%m-%d 2>/dev/null)
+  [ -n "$CUT" ] && awk -v c="$CUT" 'k || (/^[0-9][0-9][0-9][0-9]-/ && substr($0, 1, 10) >= c) { k = 1; print }' "$G" >"$T/log" && cat "$T/log" >"$G"
+  [ "$(wc -c <"$G")" -gt 10000000 ] && tail -c 10000000 "$G" | sed 1d >"$T/log" && cat "$T/log" >"$G"
+fi
+exec >>"$G" 2>&1
 log() { echo "$RUN $*"; }
 
 # The lock is held on both NAS, so the two scripts never run at once. A lock
@@ -154,7 +162,6 @@ if [ -n "$RS" ]; then
   $SSH "$RHOST" "cd $RS && mv tmp/state.local state.local && mv tmp/state.remote state.remote" ||
   log "could not copy state to the other side"
 fi
-tail -n 5000 "$S/sync.log" >"$T/log" && cat "$T/log" >"$S/sync.log"
 __SYNC_SCRIPT__
 cat >$D/sync-contentma-u301.sh <<'__SYNC_SCRIPT__'
 #!/bin/sh
