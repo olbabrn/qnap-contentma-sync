@@ -25,61 +25,30 @@ The log is `~jbadmin/.sync-contentma/sync.log` on each NAS. It lists every recyc
 
 A run holds `/tmp/sync-contentma.lock` on both NAS, so the two scripts never sync at the same time. A run that finds the lock exits with 0 and logs `other side is syncing`. A lock older than 12 hours is treated as left over (a killed run, or the cable pulled during a sync) and removed.
 
-## Rollout
+## Rollout and updates
 
-Do this with both NAS in the office and the 10.0.0.x cable plugged in. Log in to each NAS with ssh as `admin`, since cron and `/etc/config/crontab` need admin. The sync itself logs in to the other NAS as `jbadmin` with that user's key in `~jbadmin/.ssh`.
+Everything goes in over ssh as `admin`. Do it with both NAS in the office and the 10.0.0.x cable plugged in.
 
-1. **TS-216 (nas-trm-u302), as admin.** Copy the files over first, for example with `scp sync-contentma.sh crontab.example admin@192.168.16.188:/share/CACHEDEV1_DATA/` from a checkout of this repo. Then:
-
-   ```sh
-   mkdir -p /share/CACHEDEV1_DATA/scripts
-   mv /share/CACHEDEV1_DATA/sync-contentma.sh /share/CACHEDEV1_DATA/scripts/
-   chmod 755 /share/CACHEDEV1_DATA/scripts/sync-contentma.sh
-   ```
-
-2. **TS-216 test run.** Comment out the old cron line in `/etc/config/crontab` if an older version is already installed. Then run it twice by hand. The first run builds the file list, the second one should change nothing:
+1. **TS-216.** `ssh admin@192.168.16.188`, then paste all of `paste-ts216.txt`. It writes the script to `/share/CACHEDEV1_DATA/scripts` and sets the cron line (every 30 minutes) in `/etc/config/crontab`.
+2. **nas-trm-u301.** `ssh admin@192.168.16.221`, then paste all of `paste-u301.txt`. It writes both scripts to `/share/ZFS18_DATA/scripts` and sets the cron line (every 8 hours).
+3. **Key from nas-trm-u301 to the TS-216**, once. Still on nas-trm-u301:
 
    ```sh
-   /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?
-   /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?
-   tail ~jbadmin/.sync-contentma/sync.log
+   cat ~jbadmin/.ssh/id_*.pub
    ```
 
-   Both should print 0.
-
-3. **TS-216 cron.** Add the line from `crontab.example` (or uncomment the old one, the path is the same):
+   Append that line to `~jbadmin/.ssh/authorized_keys` on the TS-216. Then on nas-trm-u301 accept the TS-216 host key once and check the login works without a password:
 
    ```sh
-   cat /share/CACHEDEV1_DATA/crontab.example >> /etc/config/crontab
-   crontab /etc/config/crontab && /etc/init.d/crond.sh restart
+   ssh -i ~jbadmin/.ssh/id_ed25519 -o UserKnownHostsFile=~jbadmin/.ssh/known_hosts jbadmin@10.0.0.101 true; echo $?
    ```
 
-4. **Key from nas-trm-u301 to the TS-216.** As admin on nas-trm-u301, check that jbadmin has a key, then add it to jbadmin on the TS-216 the same way it was done the other way round, and accept the TS-216's host key once:
+   Use the key file name `ls ~jbadmin/.ssh/` shows. It must print 0.
+4. **First run**, by hand on the TS-216: `/share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?`, then `tail ~jbadmin/.sync-contentma/sync.log`. It prints 0 and builds the file list. Deletes sync from the next run on.
 
-   ```sh
-   ls ~jbadmin/.ssh/id_*
-   cat ~jbadmin/.ssh/id_ed25519.pub   # or id_ecdsa.pub / id_rsa.pub
-   # append that line to ~jbadmin/.ssh/authorized_keys on the TS-216, then:
-   sudo -u jbadmin ssh jbadmin@10.0.0.101 true
-   ```
+To update later, paste the new `paste-*.txt` again. `install.sh` replaces the old sync line in `/etc/config/crontab` and keeps everything else; the previous file is saved as `/etc/config/crontab.bak`. After a firmware update, check with `crontab -l | grep sync-contentma`, and paste again if the line is gone.
 
-   The last command must return without asking for a password. If `sudo` is missing, use `su jbadmin -c 'ssh jbadmin@10.0.0.101 true'`. On QNAP, ssh logins only work for users in the administrators group.
-
-5. **nas-trm-u301, as admin.** Copy `sync-contentma.sh`, `sync-contentma-u301.sh` and `crontab-u301.example` to `/share/ZFS18_DATA/`. Check with `ls -d /share/ZFS18_DATA` that the path exists; if your scripts live elsewhere, change the path in `crontab-u301.example`. Both scripts must sit in the same folder. Then:
-
-   ```sh
-   mkdir -p /share/ZFS18_DATA/scripts
-   mv /share/ZFS18_DATA/sync-contentma*.sh /share/ZFS18_DATA/scripts/
-   chmod 755 /share/ZFS18_DATA/scripts/sync-contentma*.sh
-   /share/ZFS18_DATA/scripts/sync-contentma-u301.sh; echo $?
-   tail ~jbadmin/.sync-contentma/sync.log
-   cat /share/ZFS18_DATA/crontab-u301.example >> /etc/config/crontab
-   crontab /etc/config/crontab && /etc/init.d/crond.sh restart
-   ```
-
-6. **Check after a day.** On both NAS, `tail ~jbadmin/.sync-contentma/sync.log` should show no `failed` or `stopped` lines.
-
-Use `/etc/config/crontab`. Entries added with `crontab -e` are gone after a reboot.
+`make-paste.sh` rebuilds both paste files from the scripts in this repo.
 
 ## Exit codes
 

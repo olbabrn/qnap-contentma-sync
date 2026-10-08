@@ -39,9 +39,9 @@ log() { echo "$RUN $*"; }
 K=${SYNC_LOCK:-/tmp/sync-contentma.lock}
 LOCK="l=$K; "'n=$(date +%s)
 if ! mkdir $l 2>/dev/null; then
-	t=$(cat $l/t 2>/dev/null || echo 0)
-	[ $((n - t)) -gt 43200 ] || exit 1
-	rm -rf $l; mkdir $l || exit 1
+  t=$(cat $l/t 2>/dev/null || echo 0)
+  [ $((n - t)) -gt 43200 ] || exit 1
+  rm -rf $l; mkdir $l || exit 1
 fi
 echo $n >$l/t'
 UNLOCK="rm -rf $K"
@@ -54,78 +54,79 @@ trap '$SSH "$RHOST" "$UNLOCK"; sh -c "$UNLOCK"' EXIT
 
 # The other side's state is newer if it ran last. Use it.
 if [ -n "$RS" ]; then
-	$RSYNC -tq -e "$SSH" "$RHOST:$RS/state.local" "$RHOST:$RS/state.remote" "$T/" 2>/dev/null &&
-	{ [ ! -f "$S/state.remote" ] || [ "$T/state.local" -nt "$S/state.remote" ]; } &&
-	mv "$T/state.local" "$S/state.remote" && mv "$T/state.remote" "$S/state.local"
+  $RSYNC -tq -e "$SSH" "$RHOST:$RS/state.local" "$RHOST:$RS/state.remote" "$T/" 2>/dev/null &&
+  { [ ! -f "$S/state.remote" ] || [ "$T/state.local" -nt "$S/state.remote" ]; } &&
+  mv "$T/state.local" "$S/state.remote" && mv "$T/state.remote" "$S/state.local"
 fi
 
 # list <src> <out>: one line per entry, "type<TAB>size<TAB>mtime<TAB>path".
 list() {
-	$RSYNC -r --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
-	awk '{
-		t = substr($1, 1, 1); s = $2; gsub(",", "", s); m = $3 " " $4
-		p = $0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", p)
-		if (p == ".") next
-		if (t == "d") print "d\t-\t-\t" p
-		else if (t == "-") print "f\t" s "\t" m "\t" p
-	}' "$T/raw" | sort >"$2"
+  $RSYNC -r --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
+  awk '{
+    t = substr($1, 1, 1); s = $2; gsub(",", "", s); m = $3 " " $4
+    p = $0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", p)
+    if (p == ".") next
+    if (t == "d") print "d\t-\t-\t" p
+    else if (t == "-") print "f\t" s "\t" m "\t" p
+  }' "$T/raw" | sort >"$2"
 }
 
 # recycle <base> <list>: prints a sh script that moves each listed file of
 # <base> into the recycle folder, then removes listed dirs that are now empty.
 recycle() {
-	echo "base='$1'; bin='$1/$BIN/$RUN'"
-	cat <<'EOF'
+  echo "base='$1'; bin='$1/$BIN/$RUN'"
+  cat <<'EOF'
+tab=$(printf '\t')
 while IFS= read -r e; do
-	t=${e%%	*}; p=${e#*	}
-	if [ "$t" = f ]; then
-		[ -f "$base/$p" ] || continue
-		mkdir -p "$bin/$(dirname "$p")" && mv "$base/$p" "$bin/$p" && echo "recycled $p"
-	else
-		rmdir "$base/$p" 2>/dev/null && echo "removed empty dir $p"
-	fi
+  t=${e%%"$tab"*}; p=${e#*"$tab"}
+  if [ "$t" = f ]; then
+    [ -f "$base/$p" ] || continue
+    mkdir -p "$bin/$(dirname "$p")" && mv "$base/$p" "$bin/$p" && echo "recycled $p"
+  else
+    rmdir "$base/$p" 2>/dev/null && echo "removed empty dir $p"
+  fi
 done <<'__SYNC_EOF__'
 EOF
-	sort -r "$2" | cut -f1,4-
-	echo __SYNC_EOF__
+  sort -r "$2" | cut -f1,4-
+  echo __SYNC_EOF__
 }
 
 list "$L/" "$T/local" || { log "local listing failed"; exit 3; }
 list "$R" "$T/remote" || { log "remote listing failed"; exit 4; }
 
 if [ -s "$S/state.local" ] && [ -s "$S/state.remote" ]; then
-	# Gone here but unchanged there: deleted here, so recycle it there.
-	: >"$T/del_remote"; : >"$T/del_local"
-	awk -F'\t' -v dr="$T/del_remote" -v dl="$T/del_local" '
-		FILENAME == ARGV[1] { sl[$4] = $1 FS $2 FS $3; next }
-		FILENAME == ARGV[2] { sr[$4] = $1 FS $2 FS $3; next }
-		FILENAME == ARGV[3] { lo[$4] = $1 FS $2 FS $3; next }
-		{ re[$4] = $1 FS $2 FS $3 }
-		END {
-			for (p in sl) {
-				if (!(p in sr)) continue
-				if (!(p in lo) && (p in re) && re[p] == sr[p]) print re[p] FS p > dr
-				else if (!(p in re) && (p in lo) && lo[p] == sl[p]) print lo[p] FS p > dl
-			}
-		}' "$S/state.local" "$S/state.remote" "$T/local" "$T/remote" || { log "delete check failed"; exit 6; }
-	nl=$(grep -c '^f' "$T/del_local"); nr=$(grep -c '^f' "$T/del_remote")
-	# An empty side is more likely an unmounted share than a real delete-all.
-	if grep -q '^f' "$S/state.local" && { ! grep -q '^f' "$T/local" || ! grep -q '^f' "$T/remote"; }; then
-		log "stopped: one side has no files"
-		exit 5
-	fi
-	if [ $((nl + nr)) -gt "$MAX_DELETE" ] && [ -z "$SYNC_ALLOW_MASS_DELETE" ]; then
-		log "stopped: would recycle $nl local and $nr remote files (limit $MAX_DELETE)"
-		exit 5
-	fi
-	if [ -s "$T/del_remote" ]; then
-		recycle "$RDIR" "$T/del_remote" | $SSH "$RHOST" sh -s | sed "s|^|$RUN remote |"
-	fi
-	if [ -s "$T/del_local" ]; then
-		recycle "$L" "$T/del_local" | sh -s | sed "s|^|$RUN local |"
-	fi
+  # Gone here but unchanged there: deleted here, so recycle it there.
+  : >"$T/del_remote"; : >"$T/del_local"
+  awk -F'\t' -v dr="$T/del_remote" -v dl="$T/del_local" '
+    FILENAME == ARGV[1] { sl[$4] = $1 FS $2 FS $3; next }
+    FILENAME == ARGV[2] { sr[$4] = $1 FS $2 FS $3; next }
+    FILENAME == ARGV[3] { lo[$4] = $1 FS $2 FS $3; next }
+    { re[$4] = $1 FS $2 FS $3 }
+    END {
+      for (p in sl) {
+        if (!(p in sr)) continue
+        if (!(p in lo) && (p in re) && re[p] == sr[p]) print re[p] FS p > dr
+        else if (!(p in re) && (p in lo) && lo[p] == sl[p]) print lo[p] FS p > dl
+      }
+    }' "$S/state.local" "$S/state.remote" "$T/local" "$T/remote" || { log "delete check failed"; exit 6; }
+  nl=$(grep -c '^f' "$T/del_local"); nr=$(grep -c '^f' "$T/del_remote")
+  # An empty side is more likely an unmounted share than a real delete-all.
+  if grep -q '^f' "$S/state.local" && { ! grep -q '^f' "$T/local" || ! grep -q '^f' "$T/remote"; }; then
+    log "stopped: one side has no files"
+    exit 5
+  fi
+  if [ $((nl + nr)) -gt "$MAX_DELETE" ] && [ -z "$SYNC_ALLOW_MASS_DELETE" ]; then
+    log "stopped: would recycle $nl local and $nr remote files (limit $MAX_DELETE)"
+    exit 5
+  fi
+  if [ -s "$T/del_remote" ]; then
+    recycle "$RDIR" "$T/del_remote" | $SSH "$RHOST" sh -s | sed "s|^|$RUN remote |"
+  fi
+  if [ -s "$T/del_local" ]; then
+    recycle "$L" "$T/del_local" | sh -s | sed "s|^|$RUN local |"
+  fi
 else
-	log "no state yet, deletes are not synced this run"
+  log "no state yet, deletes are not synced this run"
 fi
 
 # Push first so local edits reach the source before the pull can overwrite them.
@@ -139,16 +140,16 @@ $RSYNC -aqu --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" -e "$SSH" "$R" 
 : >"$T/state.local"; : >"$T/state.remote"
 list "$L/" "$T/local" && list "$R" "$T/remote" || { log "listing after sync failed"; exit 4; }
 awk -F'\t' -v fl="$T/state.local" -v fr="$T/state.remote" '
-	FILENAME == ARGV[1] { lo[$4] = $0; next }
-	($4 in lo) && substr(lo[$4], 1, 1) == $1 { print lo[$4] > fl; print > fr }
+  FILENAME == ARGV[1] { lo[$4] = $0; next }
+  ($4 in lo) && substr(lo[$4], 1, 1) == $1 { print lo[$4] > fl; print > fr }
 ' "$T/local" "$T/remote" || { log "state update failed"; exit 6; }
 mv "$T/state.local" "$S/state.local" && mv "$T/state.remote" "$S/state.remote"
 # Give the other side the same state, with local and remote swapped.
 if [ -n "$RS" ]; then
-	mkdir -p "$T/peer" && cp -p "$S/state.local" "$T/peer/state.remote" && cp -p "$S/state.remote" "$T/peer/state.local" &&
-	$SSH "$RHOST" "mkdir -p $RS/tmp" &&
-	$RSYNC -tq -e "$SSH" "$T/peer/state.local" "$T/peer/state.remote" "$RHOST:$RS/tmp/" &&
-	$SSH "$RHOST" "cd $RS && mv tmp/state.local state.local && mv tmp/state.remote state.remote" ||
-	log "could not copy state to the other side"
+  mkdir -p "$T/peer" && cp -p "$S/state.local" "$T/peer/state.remote" && cp -p "$S/state.remote" "$T/peer/state.local" &&
+  $SSH "$RHOST" "mkdir -p $RS/tmp" &&
+  $RSYNC -tq -e "$SSH" "$T/peer/state.local" "$T/peer/state.remote" "$RHOST:$RS/tmp/" &&
+  $SSH "$RHOST" "cd $RS && mv tmp/state.local state.local && mv tmp/state.remote state.remote" ||
+  log "could not copy state to the other side"
 fi
 tail -n 5000 "$S/sync.log" >"$T/log" && cat "$T/log" >"$S/sync.log"
