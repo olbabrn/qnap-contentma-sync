@@ -83,6 +83,13 @@ if [ -n "$RS" ]; then
   mv "$T/state.local" "$S/state.remote" && mv "$T/state.remote" "$S/state.local"
 fi
 
+# Copy like -a but without -p: rights (and the ACLs QTS and Windows keep in
+# them) stay as each NAS has them. Existing files keep their rights when
+# updated; a new file gets the sender's rights plus group read and write,
+# without rights for others (umask 007 on both ends).
+COPY="-rltgoDu -8 --chmod=Dug+rwx,Fug+rw --numeric-ids"
+umask 007
+
 # list <src> <out>: one line per entry, "type<TAB>size<TAB>mtime<TAB>path".
 # -8 here and below: rsync writes names with umlauts as they are, not as
 # \#303\#244, so the recycle and owner scripts find the files.
@@ -118,7 +125,7 @@ EOF
 }
 
 # fixown <base> <list>: prints a sh script that gives each listed entry of
-# <base> with a non-AD owner or group to $OWNER, with group read and write.
+# <base> with a non-AD owner or group to $OWNER. Rights stay as they are.
 fixown() {
   echo "base='$1'; own='$OWNER'; min=$AD_MIN"
   cat <<'EOF'
@@ -126,7 +133,7 @@ while IFS= read -r p; do
   f="$base/${p%/}"
   [ -e "$f" ] && [ ! -L "$f" ] || continue
   [ "$(stat -c %u "$f")" -ge "$min" ] && [ "$(stat -c %g "$f")" -ge "$min" ] && continue
-  chown "$own" "$f" && if [ -d "$f" ]; then chmod ug+rwx "$f"; else chmod ug+rw "$f"; fi
+  chown "$own" "$f"
 done <<'__SYNC_EOF__'
 EOF
   cat "$2"
@@ -178,20 +185,42 @@ fi
 # since the next run won't copy those files again. %i makes rsync also list
 # files it only gave another owner: the owner from the other side (say a
 # local user on the TS-216) would otherwise stay on nas-trm-u301 unfixed.
-$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$L/" "$R" >"$T/pushed.i"
+$RSYNC $COPY --rsync-path="umask 007; rsync" --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$L/" "$R" >"$T/pushed.i"
 rc=$?
 cut -c13- "$T/pushed.i" >"$T/pushed"
+# grouprw <base> <list>: prints a sh script that gives the group read and
+# write (folders also x) on each listed entry of <base> that lacks it. Run
+# on the TS-216 only: a file marketing made there comes back with the AD
+# owner, and marketing then gets in through the group 10000514.
+grouprw() {
+  echo "base='$1'"
+  cat <<'EOF'
+while IFS= read -r p; do
+  f="$base/${p%/}"
+  [ -e "$f" ] && [ ! -L "$f" ] || continue
+  g=$(stat -c %A "$f" | cut -c5-7)
+  if [ -d "$f" ]; then [ "$g" = rwx ] || chmod g+rwx "$f"
+  else case $g in rw?) ;; *) chmod g+rw "$f" ;; esac; fi
+done <<'__SYNC_EOF__'
+EOF
+  cat "$2"
+  echo __SYNC_EOF__
+}
+
 [ -s "$T/pushed" ] && case $FIX in
   remote) fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s ;;
   # A local user's file here went out as it is; give it the AD owner here too.
   # The TS-216 gets that owner on its next run.
-  local) fixown "$L" "$T/pushed" | sh -s ;;
+  local) fixown "$L" "$T/pushed" | sh -s; grouprw "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s ;;
 esac
 [ $rc = 0 ] || { log "push failed"; exit 3; }
-$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$R" "$L/" >"$T/pulled.i"
+$RSYNC $COPY --rsync-path="umask 007; rsync" --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$R" "$L/" >"$T/pulled.i"
 rc=$?
 cut -c13- "$T/pulled.i" >"$T/pulled"
-[ "$FIX" = local ] && [ -s "$T/pulled" ] && fixown "$L" "$T/pulled" | sh -s
+[ -s "$T/pulled" ] && case $FIX in
+  local) fixown "$L" "$T/pulled" | sh -s ;;
+  remote) grouprw "$L" "$T/pulled" | sh -s ;;
+esac
 [ $rc = 0 ] || { log "pull failed"; exit 4; }
 
 # New state: what both sides have now.

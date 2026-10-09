@@ -118,8 +118,8 @@ fi
 # be copied: >f / <f is content, .f is only owner or rights.
 if [ ! -d "$K" ]; then
   echo "         vergleiche beide Shares (Trockenlauf, kann ein paar Minuten dauern) ..."
-  if /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
-    /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
+  if /usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
+    /usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
     p=$(grep -c '^[<>]f' "$T/push") q=$(grep -c '^[<>]f' "$T/pull")
     a=$(cat "$T/push" "$T/pull" | grep -c '^\.f')
     if [ $((p + q)) = 0 ]; then ok "beide Shares haben dieselben Dateien und Staende"

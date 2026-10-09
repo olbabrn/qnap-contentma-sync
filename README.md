@@ -71,6 +71,7 @@ To test by hand:
 
 - A file deleted on one side and changed on the other comes back.
 - Symlinks are copied but deletes of symlinks don't sync.
+- Rights (modes) are not synced, only owners: QTS and Windows ACLs on each NAS keep their own. New files get group read and write on the other side, and on the TS-216 a file that comes back with the AD owner gets group read and write so marketing (in a local group 10000514) keeps access.
 - Office lock files (`~$name`) are not synced: they only say a file is open on that NAS.
 - If both sides change the same file between runs, the newer mtime wins and the other edit is lost.
 - Both NAS need correct time (NTP).

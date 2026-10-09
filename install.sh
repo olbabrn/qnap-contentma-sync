@@ -33,7 +33,7 @@ if [ -d /share/ZFS18_DATA/Data-ContentMA ]; then
   find /share/ZFS18_DATA/Data-ContentMA \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
     \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print | while IFS= read -r f; do
     [ -L "$f" ] && continue
-    chown 10022127:10000514 "$f" && if [ -d "$f" ]; then chmod ug+rwx "$f"; else chmod ug+rw "$f"; fi && echo "fixed $f"
+    chown 10022127:10000514 "$f" && echo "fixed $f"
   done | wc -l | sed 's/$/ entries fixed/'
 fi
 

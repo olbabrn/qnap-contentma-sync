@@ -28,8 +28,8 @@ if [ -d /tmp/sync-contentma.lock ]; then
 fi
 echo "dauert ein paar Minuten ..."
 T=/tmp/nacht.$$
-/usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$U:$R/" >$T.push 2>$T.err &&
-  /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$U:$R/" "$L/" >$T.pull 2>>$T.err || {
+/usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$U:$R/" >$T.push 2>$T.err &&
+  /usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$U:$R/" "$L/" >$T.pull 2>>$T.err || {
   echo "FEHLER: rsync-Vergleich fehlgeschlagen:"; head -10 $T.err; rm -f $T.*; exit 1; }
 p=$(grep -c '^[<>]f' $T.push) q=$(grep -c '^[<>]f' $T.pull) a=$(cat $T.push $T.pull | grep -c '^\.f')
 echo "TS-216 -> u301 noch zu kopieren: $p Dateien"
