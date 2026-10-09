@@ -11,14 +11,14 @@ Ein Paste-Block auf dem TS-216 (`ssh admin@192.168.16.188`, ganzen Inhalt von `p
 
 - unter `=== Cron` die Sync-Zeile und `* * * * * /share/CACHEDEV1_DATA/scripts/homenet.sh`
 - unter `=== NAT` eine `MASQUERADE`-Zeile für 10.0.0.0/24 auf eth1, zwei `FORWARD`-Zeilen und `1`
-- unter `=== marketing` die Gruppe `ad-domain-users:x:10000514:marketing` und nach ein paar Minuten `OK: marketing kann alles in Public lesen und schreiben`
+- unter `=== marketing` die Gruppe `ad-domain-users:x:10000514:marketing`, die Gruppen-IDs von marketing mit 10000514 und nach ein paar Minuten `OK: marketing kann alle … Eintraege in Public lesen und schreiben`
 
 Meldet der Block einzelne Einträge, auf die marketing nicht kommt, fehlt dort das Gruppenrecht. Das zeigt die `ls`-Zeile darunter. Sie kommen so von u301 und lassen sich dort korrigieren.
 
 Nach einer Änderung an Benutzern oder Gruppen in der QTS-Oberfläche prüfen, ob die Gruppe noch da ist, sonst den Block nochmal einfügen:
 
 ```sh
-grep 10000514 /etc/group; id marketing
+grep 10000514 /etc/group
 ```
 
 ## Zu Hause prüfen, ohne heimzufahren
