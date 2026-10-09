@@ -47,6 +47,15 @@ if [ -f "$G" ]; then
 fi
 exec >>"$G" 2>&1
 log() { echo "$RUN $*"; }
+# Every run that gets the lock ends with one "end rc=..." line, so
+# check-sync.sh can count runs and exit codes.
+rm -f "$T/pushed" "$T/pulled"
+nl=0; nr=0
+files() { { grep -v '/$' "$1" 2>/dev/null || :; } | wc -l | tr -d ' '; }
+fin() {
+  r=$?
+  log "end rc=$r pushed=$(files "$T/pushed") pulled=$(files "$T/pulled") recycled_local=$nl recycled_remote=$nr"
+}
 
 # The lock is held on both NAS, so the two scripts never run at once. A lock
 # older than 12 hours is left over from a killed run or a pulled cable.
@@ -59,12 +68,12 @@ if ! mkdir $l 2>/dev/null; then
 fi
 echo $n >$l/t'
 UNLOCK="rm -rf $K"
-sh -c "$LOCK" || exit 0
-trap 'sh -c "$UNLOCK"' EXIT
+sh -c "$LOCK" || { log "skipped: lock held, a run is going on here or from the other NAS"; exit 0; }
+trap 'fin; sh -c "$UNLOCK"' EXIT
 if [ -n "$PING" ]; then ping -c1 -W3 "$PING" >/dev/null || exit 1; fi
 $SSH "$RHOST" true || { log "ssh login failed"; exit 2; }
 $SSH "$RHOST" "$LOCK" || { log "other side is syncing"; exit 0; }
-trap '$SSH "$RHOST" "$UNLOCK"; sh -c "$UNLOCK"' EXIT
+trap 'fin; $SSH "$RHOST" "$UNLOCK"; sh -c "$UNLOCK"' EXIT
 
 # The other side's state is newer if it ran last. Use it.
 if [ -n "$RS" ]; then

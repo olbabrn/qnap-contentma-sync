@@ -5,7 +5,8 @@ D=$(cd "$(dirname "$0")" && pwd)
 C=/etc/config/crontab
 [ "$(id -u)" = 0 ] || { echo "run this as admin"; exit 1; }
 if [ -d /share/ZFS18_DATA/Data-ContentMA ]; then
-  JOB="0 */8 * * * $D/sync-contentma-u301.sh"
+  # At :15, so it doesn't start together with the TS-216's :00 run.
+  JOB="15 */8 * * * $D/sync-contentma-u301.sh"
   OTHER=10.0.0.101
 elif [ -d /share/CACHEDEV1_DATA/Public ]; then
   JOB="*/30 * * * * $D/sync-contentma.sh"
@@ -13,7 +14,7 @@ elif [ -d /share/CACHEDEV1_DATA/Public ]; then
 else
   echo "no Data-ContentMA or Public share here"; exit 1
 fi
-chmod 755 "$D"/sync-contentma*.sh || exit 1
+chmod 755 "$D"/*.sh || exit 1
 
 # Replace any old sync line, keep everything else.
 cp "$C" "$C.bak" || exit 1
