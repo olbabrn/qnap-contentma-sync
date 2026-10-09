@@ -4,7 +4,7 @@ Alles hier liest nur. Am Sync, am Cron und an den Shares ändert sich nichts. Al
 
 ## 0. Einmal einfügen
 
-`ssh admin@192.168.16.188`, dann den ganzen Inhalt von `paste-pruefen-ts216.txt` einfügen. Das legt vier kleine Skripte nach `/share/CACHEDEV1_DATA/scripts/`: `nachtcheck.sh` und `vergleich.sh`, dazu je ein Hilfsskript.
+`ssh admin@192.168.16.188`, dann den ganzen Inhalt von `paste-pruefen-ts216.txt` einfügen. Das legt vier kleine Skripte nach `/share/CACHEDEV1_DATA/scripts/`. Sie liegen nicht im PATH, deshalb stehen alle Befehle hier mit vollem Pfad.
 
 ## 1. Was war letzte Nacht?
 
@@ -38,11 +38,7 @@ ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten" 
 
 Am PC als AD-User mit R/W auf `\\nas-trm-u301\Data-ContentMA` (oder dem DFS-Pfad) anmelden. Für die Seite des TS-216 als `marketing` auf `\\192.168.16.188\Public`. Alles passiert im Ordner `_synctest`, den der AD-User auf u301 anlegt.
 
-Nach jeder Runde auf dem TS-216 einen Lauf von Hand machen (Befehl oben), dann `vergleich.sh` mit den Pfaden aufrufen. Namen mit Leerzeichen in Anführungszeichen setzen:
-
-```sh
-/share/CACHEDEV1_DATA/scripts/vergleich.sh "_synctest/neu-ad.txt" "_synctest/neu-marketing.txt"
-```
+Nach jeder Runde auf dem TS-216 als admin den Block der Runde einfügen. Jeder Block ist für sich komplett: Er startet einen Lauf und vergleicht dann die Dateien der Runde.
 
 Für jeden Pfad steht dann je eine Zeile pro NAS: vorhanden, MD5, Größe, Datum, Besitzer und Rechte sowie Kopien in `.sync-recycle`. Danach folgt das Urteil `=> gleich`, `=> auf beiden Seiten weg` oder `=> UNTERSCHIED`.
 
@@ -55,9 +51,10 @@ Für jeden Pfad steht dann je eine Zeile pro NAS: vorhanden, MD5, Größe, Datum
 | A3 | AD-User, u301 | eine große Datei (ein paar hundert MB, z.B. ein Video) nach `_synctest\gross.mp4` kopieren |
 | A4 | marketing, TS-216 | `_synctest\neu-marketing.txt` anlegen |
 
-Lauf, dann:
+Auf dem TS-216:
 
 ```sh
+ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten und nochmal einfuegen" || { /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo "Exit-Code $?"; }
 /share/CACHEDEV1_DATA/scripts/vergleich.sh _synctest/neu-ad.txt "_synctest/Ordner mit Leerzeichen/Prüfung äöü ß.txt" _synctest/gross.mp4 _synctest/neu-marketing.txt
 ```
 
@@ -71,7 +68,14 @@ Erwartet wird bei allen vier `=> gleich`. Auf u301 gehören A1 bis A3 dem AD-Use
 | B2 | AD-User, u301 | `neu-marketing.txt` ändern (falls in A noch nicht gemacht) |
 | B3 | marketing, TS-216 | `Ordner mit Leerzeichen\Prüfung äöü ß.txt` ändern |
 
-Lauf, dann `vergleich.sh` mit denselben drei Pfaden. Erwartet wird `=> gleich` mit neuem MD5. Auf der Seite, die die neue Version bekommen hat, liegt die alte in `.sync-recycle` (B1/B2 auf dem TS-216, B3 auf u301).
+Auf dem TS-216:
+
+```sh
+ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten und nochmal einfuegen" || { /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo "Exit-Code $?"; }
+/share/CACHEDEV1_DATA/scripts/vergleich.sh _synctest/neu-ad.txt _synctest/neu-marketing.txt "_synctest/Ordner mit Leerzeichen/Prüfung äöü ß.txt"
+```
+
+Erwartet wird `=> gleich` mit neuem MD5. Auf der Seite, die die neue Version bekommen hat, liegt die alte in `.sync-recycle` (B1/B2 auf dem TS-216, B3 auf u301).
 
 ### Runde C: umbenennen und löschen
 
@@ -81,9 +85,10 @@ Lauf, dann `vergleich.sh` mit denselben drei Pfaden. Erwartet wird `=> gleich` m
 | C2 | AD-User, u301 | Ordner `Ordner mit Leerzeichen` löschen |
 | C3 | marketing, TS-216 | `neu-marketing.txt` löschen |
 
-Lauf, dann:
+Auf dem TS-216:
 
 ```sh
+ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten und nochmal einfuegen" || { /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo "Exit-Code $?"; }
 /share/CACHEDEV1_DATA/scripts/vergleich.sh _synctest/umbenannt-ad.txt _synctest/neu-ad.txt "_synctest/Ordner mit Leerzeichen/Prüfung äöü ß.txt" _synctest/neu-marketing.txt
 ```
 
@@ -98,11 +103,18 @@ Erwartet:
 
 | # | Wer, wo | Aktion |
 |---|---|---|
-| D1 | AD-User, u301 | `_synctest\konflikt.txt` anlegen, dann **Lauf** |
+| D1 | AD-User, u301 | `_synctest\konflikt.txt` anlegen, dann auf dem TS-216 einmal den Block unter dieser Tabelle einfügen (erwartet `=> gleich`), erst danach D2 |
 | D2 | marketing, TS-216 | `konflikt.txt` öffnen, „Version TS“ reinschreiben, speichern |
 | D3 | AD-User, u301 | eine Minute später `konflikt.txt` öffnen, „Version u301“ reinschreiben, speichern |
 
-Lauf, dann `vergleich.sh _synctest/konflikt.txt`. Erwartet wird `=> gleich`, beide haben „Version u301“, weil die neuere Änderung gewinnt. Die „Version TS“ liegt in `.sync-recycle` auf dem TS-216. Anschauen mit:
+Nach D3 auf dem TS-216:
+
+```sh
+ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten und nochmal einfuegen" || { /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo "Exit-Code $?"; }
+/share/CACHEDEV1_DATA/scripts/vergleich.sh _synctest/konflikt.txt
+```
+
+Erwartet wird `=> gleich`, beide haben „Version u301“, weil die neuere Änderung gewinnt. Die „Version TS“ liegt in `.sync-recycle` auf dem TS-216. Anschauen mit:
 
 ```sh
 cat /share/CACHEDEV1_DATA/Public/.sync-recycle/*/_synctest/konflikt.txt
@@ -113,7 +125,14 @@ cat /share/CACHEDEV1_DATA/Public/.sync-recycle/*/_synctest/konflikt.txt
 | D4 | AD-User, u301 | `konflikt.txt` löschen |
 | D5 | marketing, TS-216 | vor dem nächsten Lauf `konflikt.txt` ändern |
 
-Lauf, dann `vergleich.sh _synctest/konflikt.txt`. Erwartet wird `=> gleich`: Die Datei ist auf u301 wieder da, mit der Änderung vom TS-216. Löschen auf der einen und Ändern auf der anderen Seite heißt: die Änderung gewinnt, so ist es gewollt.
+Auf dem TS-216:
+
+```sh
+ls -d /tmp/sync-contentma.lock 2>/dev/null && echo "laeuft gerade, kurz warten und nochmal einfuegen" || { /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo "Exit-Code $?"; }
+/share/CACHEDEV1_DATA/scripts/vergleich.sh _synctest/konflikt.txt
+```
+
+Erwartet wird `=> gleich`: Die Datei ist auf u301 wieder da, mit der Änderung vom TS-216. Löschen auf der einen und Ändern auf der anderen Seite heißt: die Änderung gewinnt, so ist es gewollt.
 
 ## Aufräumen
 
