@@ -45,15 +45,18 @@ echo "Gruppe: $(grep ":$GID:" /etc/group)"
 
 # Check from the owners and rights (no su on QTS): marketing needs r and w
 # on every file and also x on every folder, as owner, through one of its
-# groups (/etc/group) or as other. Snapshots and the recycle bin are left out.
+# groups (/etc/group) or as other. Snapshots, the recycle bin and the sync's
+# own .sync-recycle (old versions, readable for everyone, emptied by admin)
+# are left out.
 uid=$(id -u "$U")
 gids=$({ id -g "$U"; grep -E "^[^:]*:[^:]*:[0-9]+:(.*,)?$U(,|\$)" /etc/group | cut -d: -f3; } | sort -un | tr '\n' ' ')
 echo "Gruppen-IDs von $U: $gids"
 for e in "$P"/* "$P"/.[!.]* "$P"/..?*; do
   [ -e "$e" ] || continue
-  case ${e##*/} in @Recently-Snapshot | @Recycle) continue ;; esac
-  ls -lndR "$e" 2>/dev/null; [ -d "$e" ] && ls -lnR "$e" 2>/dev/null
+  case ${e##*/} in @Recently-Snapshot | @Recycle | .sync-recycle) continue ;; esac
+  echo "@TOP"; ls -lndR "$e" 2>/dev/null; [ -d "$e" ] && ls -lnR "$e" 2>/dev/null
 done | awk -v uid="$uid" -v gids=" $gids " '
+  $0 == "@TOP" { dir = ""; next }
   /^\// && /:$/ { dir = substr($0, 1, length($0) - 1); next }
   NF < 8 || $1 !~ /^[-d]/ { next }
   {
