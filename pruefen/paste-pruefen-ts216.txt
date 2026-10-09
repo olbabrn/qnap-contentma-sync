@@ -61,7 +61,7 @@ else
   echo "kein Lock, gerade laeuft kein Sync"
 fi
 echo "--- Log seit $cut"
-echo "    (ein Lauf ohne Fehler schreibt nichts; local = dieses NAS, remote = das andere)"
+echo "    (jeder Lauf endet mit "end rc=...", rc=0 ist gut; local = dieses NAS, remote = das andere)"
 if [ -f "$d/state/sync.log" ]; then
   # rsync/ssh messages have no time stamp; they belong to the next stamped line.
   awk -v c="$cut" '
