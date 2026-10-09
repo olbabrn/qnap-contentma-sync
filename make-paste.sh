@@ -14,5 +14,5 @@ block() { # dir files...
   done
   echo "sh \$D/install.sh"
 }
-block /share/CACHEDEV1_DATA/scripts sync-contentma.sh check-sync.sh synctest.sh install.sh >paste-ts216.txt
+block /share/CACHEDEV1_DATA/scripts sync-contentma.sh check-sync.sh install.sh >paste-ts216.txt
 block /share/ZFS18_DATA/scripts sync-contentma.sh sync-contentma-u301.sh check-sync.sh install.sh >paste-u301.txt

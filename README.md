@@ -65,7 +65,7 @@ To test by hand:
 
 `check-sync.sh [hours]` on either NAS reads the last hours of the log (default 12) and prints OK, WARNUNG or FEHLER for: the cron line, runs and their exit codes, rsync errors, the age of the last good run and of the state, a stale lock, and an rsync dry run in both directions that lists what is still not the same on both shares. On nas-trm-u301 it also looks for files owned by root or jbadmin. Exit code 1 means FEHLER.
 
-`synctest.sh 1|2` on the TS-216 checks test files that people put in `_synctest` on both shares over SMB. `NACHTTEST.md` (German) walks through an overnight test with both scripts.
+`pruefen/` holds read-only checks run from the TS-216 for both NAS: `nachtcheck.sh [hours]` reports what the sync did (cron, state age, log, recycle folders, changed files, AD owners on nas-trm-u301, dry run) and `vergleich.sh <path>...` shows paths side by side with checksum, owner and recycle copies. `pruefen/PRUEFEN.md` (German) has the steps and SMB test cases from a user PC; paste `pruefen/paste-pruefen-ts216.txt` to install them.
 
 ## Limits
 
