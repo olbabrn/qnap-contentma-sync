@@ -1,11 +1,11 @@
 #!/bin/sh
 # Writes paste-zuhause-ts216.txt: paste it as admin on the TS-216. It writes
-# homenet.sh and marketing-acl.sh, adds homenet.sh to cron (every minute),
+# homenet.sh and marketing-gruppe.sh, adds homenet.sh to cron (every minute),
 # runs both once and shows the result.
 cd "$(dirname "$0")" || exit 1
 {
   echo "set +H 2>/dev/null"
-  for f in homenet.sh marketing-acl.sh; do
+  for f in homenet.sh marketing-gruppe.sh; do
     echo "cat >/share/CACHEDEV1_DATA/scripts/$f.new <<'__SYNC_SCRIPT__'"
     cat "$f"
     echo "__SYNC_SCRIPT__"
@@ -16,7 +16,7 @@ cp /etc/config/crontab /etc/config/crontab.bak && grep -v homenet.sh /etc/config
 echo "=== Cron"; crontab -l | grep -e homenet -e sync-contentma
 /share/CACHEDEV1_DATA/scripts/homenet.sh
 echo "=== NAT"; iptables -t nat -S POSTROUTING | grep 10.0.0.0; iptables -S FORWARD | grep 10.0.0.0; cat /proc/sys/net/ipv4/ip_forward
-echo "=== marketing"
-/share/CACHEDEV1_DATA/scripts/marketing-acl.sh
+echo "=== marketing"; rm -f /share/CACHEDEV1_DATA/scripts/marketing-acl.sh
+/share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh
 EOF2
 } >paste-zuhause-ts216.txt

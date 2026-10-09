@@ -4,21 +4,21 @@ Zu Hause steckt der Laptop an eth0 (10.0.0.101). Er bekommt per DHCP eine 10.0.0
 
 Ein Paste-Block auf dem TS-216 (`ssh admin@192.168.16.188`, ganzen Inhalt von `paste-zuhause-ts216.txt` einfügen) erledigt zwei Dinge:
 
-1. **marketing darf alles in Public lesen und schreiben.** Die Dateien gehören wegen u301 dem AD-Konto `10022127:10000514` mit Rechten 770. Der lokale User `marketing` (uid 1001) ist in keiner dieser Gruppen. Er bekommt deshalb einen ACL-Eintrag, auf jedem Ordner auch als Standard für neue Dateien. Dateien, die der Sync von u301 holt, erben ihn ebenfalls. Besitzer und Rechte für den Sync bleiben unverändert, und u301 sieht die ACLs nie, weil der Sync sie nicht kopiert. Der Block prüft danach als marketing jede Datei und jeden Ordner.
+1. **marketing darf alles in Public lesen und schreiben.** Die Dateien gehören wegen u301 dem AD-Konto `10022127:10000514` und haben Gruppenrechte rw (770 oder 660). Der Sync sorgt auf u301 dafür und bringt das mit auf den TS-216. Der TS-216 ist nicht in der Domäne. Deshalb bekommt er in `/etc/config/group` eine lokale Gruppe `ad-domain-users` mit derselben ID 10000514, und marketing ist darin Mitglied. Damit gelten für marketing die Gruppenrechte, auch für jede Datei, die später vom Sync kommt. An Besitzern, Rechten und am Sync ändert sich nichts. Der Block prüft danach als marketing jede Datei und jeden Ordner. Ein schon verbundenes Laufwerk muss danach einmal neu verbunden werden.
 2. **NAT ins Internet, immer an.** `homenet.sh` läuft jede Minute aus dem Cron und sorgt für MASQUERADE von 10.0.0.0/24 auf eth1 und für die Weiterleitung eth0 -> eth1 mit den Antworten zurück. Fehlt eine Regel, etwa nach einem Neustart oder wenn QTS die Firewall neu lädt, setzt er sie wieder. QTS-eigene Ketten wie `SYSNAT` bleiben unberührt. Zu Hause sind SMB, ssh und die Web-Oberfläche des NAS damit auch aus dem Heimnetz erreichbar, geschützt nur durch die Passwörter.
 
 ## Was nach dem Einfügen erscheinen muss
 
 - unter `=== Cron` die Sync-Zeile und `* * * * * /share/CACHEDEV1_DATA/scripts/homenet.sh`
 - unter `=== NAT` eine `MASQUERADE`-Zeile für 10.0.0.0/24 auf eth1, zwei `FORWARD`-Zeilen und `1`
-- unter `=== marketing` nach ein paar Minuten `OK: marketing kann alles in Public lesen und schreiben`
+- unter `=== marketing` die Gruppe `ad-domain-users:x:10000514:marketing` und nach ein paar Minuten `OK: marketing kann alles in Public lesen und schreiben`
 
-Meldet der Block `FEHLER: setfacl geht hier nicht`: In QTS unter Systemsteuerung > Freigabeordner > Erweiterte Berechtigungen „Erweiterte Ordnerberechtigungen aktivieren“ anhaken, dann den Block nochmal einfügen.
+Meldet der Block einzelne Einträge, auf die marketing nicht kommt, fehlt dort das Gruppenrecht. Das zeigt die `ls`-Zeile darunter. Sie kommen so von u301 und lassen sich dort korrigieren.
 
-Wer später in der QTS-Oberfläche die Rechte von Public mit „auf Unterordner anwenden“ ändert, kann den Eintrag für marketing überschreiben. Dann diesen Befehl nochmal ausführen:
+Nach einer Änderung an Benutzern oder Gruppen in der QTS-Oberfläche prüfen, ob die Gruppe noch da ist, sonst den Block nochmal einfügen:
 
 ```sh
-/share/CACHEDEV1_DATA/scripts/marketing-acl.sh
+grep 10000514 /etc/group; id marketing
 ```
 
 ## Zu Hause prüfen, ohne heimzufahren
