@@ -10,7 +10,7 @@ U=admin@10.0.0.1
 RD=/share/ZFS18_DATA/scripts
 R=/share/ZFS18_DATA/Data-ContentMA
 SSH="ssh -i $D/ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"
-EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
+EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
 CUT=$(date -d "@$(($(date +%s) - H * 3600))" +%Y-%m-%d_%H%M%S)
 M=$((H * 60))
 
@@ -26,8 +26,8 @@ if [ -d /tmp/sync-contentma.lock ]; then
 fi
 echo "dauert ein paar Minuten ..."
 T=/tmp/nacht.$$
-/usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$L/" "$U:$R/" >$T.push 2>$T.err &&
-  /usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$U:$R/" "$L/" >$T.pull 2>>$T.err || {
+/usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$U:$R/" >$T.push 2>$T.err &&
+  /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$U:$R/" "$L/" >$T.pull 2>>$T.err || {
   echo "FEHLER: rsync-Vergleich fehlgeschlagen:"; head -10 $T.err; rm -f $T.*; exit 1; }
 p=$(grep -c '^[<>]f' $T.push) q=$(grep -c '^[<>]f' $T.pull) a=$(cat $T.push $T.pull | grep -c '^\.f')
 echo "TS-216 -> u301 noch zu kopieren: $p Dateien"

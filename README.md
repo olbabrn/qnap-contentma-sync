@@ -71,6 +71,7 @@ To test by hand:
 
 - A file deleted on one side and changed on the other comes back.
 - Symlinks are copied but deletes of symlinks don't sync.
+- Office lock files (`~$name`) are not synced: they only say a file is open on that NAS.
 - If both sides change the same file between runs, the newer mtime wins and the other edit is lost.
 - Both NAS need correct time (NTP).
 - If the other NAS blocks ICMP, remove the `ping` line.

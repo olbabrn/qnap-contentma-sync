@@ -16,7 +16,7 @@ Die Zahl gibt an, wie viele Stunden zurück ausgewertet werden. Bei 16 Stunden i
 
 | Abschnitt | Was gut aussieht |
 |---|---|
-| Cron | TS-216 `*/30 * * * * …/sync-contentma.sh`, u301 `0 */8 * * * …/sync-contentma-u301.sh` |
+| Cron | TS-216 `*/30 * * * * …/sync-contentma.sh`, u301 `15 */8 * * * …/sync-contentma-u301.sh` |
 | Letzter guter Abgleich | `state.local` höchstens 30 Minuten alt, auf beiden NAS etwa dieselbe Zeit. Die Datei wird nur am Ende eines Laufs ohne Fehler geschrieben, auch von der Gegenseite. Ein frischer Zeitstempel beweist also, dass der letzte Lauf durchging. |
 | Lock | „kein Lock“, oder ein Lock, der nur wenige Minuten alt ist |
 | Log | Ein Lauf ohne Fehler schreibt nichts. Im Log stehen nur gelöschte Dateien (`local/remote recycled …`) und Fehler. `OK: keine Fehlerzeilen` ist das Ziel. |

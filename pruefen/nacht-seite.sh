@@ -48,9 +48,9 @@ head -40 /tmp/nacht.files | while IFS= read -r f; do
   echo "    $(stat -c '%y' "$f" | cut -c1-16) $(stat -c '%s' "$f") ${f#$s/}"
 done
 if [ "$ad" = 1 ]; then
-  echo "--- Besitzer: Dateien, die root/jbadmin bzw. administrators/everyone gehoeren (AD-User kommen da nicht ran)"
+  echo "--- Besitzer: Dateien, die root, jbadmin, 1001 bzw. administrators/everyone gehoeren (AD-User kommen da nicht ran)"
   find "$s" \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
-    ! -type l \( -user 0 -o -user 1000 -o -group 0 -o -group 100 \) -print 2>/dev/null >/tmp/nacht.own
+    ! -type l \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print 2>/dev/null >/tmp/nacht.own
   if [ -s /tmp/nacht.own ]; then
     echo "FEHLER: $(wc -l </tmp/nacht.own) Eintraege, z.B.:"
     head -5 /tmp/nacht.own | while IFS= read -r f; do echo "    $(ls -lnd "$f")"; done

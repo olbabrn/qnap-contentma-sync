@@ -34,8 +34,9 @@ AD_MIN=10000001
 MAX_DELETE=${SYNC_MAX_DELETE:-1000}
 BIN=.sync-recycle
 R=$RHOST:$RDIR/
-# QNAP's own folders: recycle bin, snapshots, thumbnails, upload cache.
-EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
+# QNAP's own folders (recycle bin, snapshots, thumbnails, upload cache) and
+# Office lock files (~$name), which only mean "open on this NAS".
+EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
 RUN=$(date +%Y-%m-%d_%H%M%S)
 T=$S/tmp
 
@@ -51,12 +52,12 @@ exec >>"$G" 2>&1
 log() { echo "$RUN $*"; }
 # Every run that gets the lock ends with one "end rc=..." line, so
 # check-sync.sh can count runs and exit codes.
-rm -f "$T/pushed" "$T/pulled"
+rm -f "$T/pushed" "$T/pulled" "$T/pushed.i" "$T/pulled.i"
 nl=0; nr=0
-files() { { grep -v '/$' "$1" 2>/dev/null || :; } | wc -l | tr -d ' '; }
+files() { { grep '^[<>]f' "$1" 2>/dev/null || :; } | wc -l | tr -d ' '; }
 fin() {
   r=$?
-  log "end rc=$r pushed=$(files "$T/pushed") pulled=$(files "$T/pulled") recycled_local=$nl recycled_remote=$nr"
+  log "end rc=$r pushed=$(files "$T/pushed.i") pulled=$(files "$T/pulled.i") recycled_local=$nl recycled_remote=$nr"
 }
 
 # The lock is held on both NAS, so the two scripts never run at once. A lock
@@ -85,8 +86,10 @@ if [ -n "$RS" ]; then
 fi
 
 # list <src> <out>: one line per entry, "type<TAB>size<TAB>mtime<TAB>path".
+# -8 here and below: rsync writes names with umlauts as they are, not as
+# \#303\#244, so the recycle and owner scripts find the files.
 list() {
-  $RSYNC -r --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
+  $RSYNC -r -8 --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
   awk '{
     t = substr($1, 1, 1); s = $2; gsub(",", "", s); m = $3 " " $4
     p = $0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", p)
@@ -174,13 +177,22 @@ fi
 # A file either copy overwrites is kept in the recycle folder on its side.
 # This saves a file copied in with an old date while the other side has a
 # newer version. Owners on nas-trm-u301 are fixed even after a partial copy,
-# since the next run won't copy those files again.
-$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format=%n -e "$SSH" "$L/" "$R" >"$T/pushed"
+# since the next run won't copy those files again. %i makes rsync also list
+# files it only gave another owner: the owner from the other side (say a
+# local user on the TS-216) would otherwise stay on nas-trm-u301 unfixed.
+$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$L/" "$R" >"$T/pushed.i"
 rc=$?
-[ "$FIX" = remote ] && [ -s "$T/pushed" ] && fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s
+cut -c13- "$T/pushed.i" >"$T/pushed"
+[ -s "$T/pushed" ] && case $FIX in
+  remote) fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s ;;
+  # A local user's file here went out as it is; give it the AD owner here too.
+  # The TS-216 gets that owner on its next run.
+  local) fixown "$L" "$T/pushed" | sh -s ;;
+esac
 [ $rc = 0 ] || { log "push failed"; exit 3; }
-$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format=%n -e "$SSH" "$R" "$L/" >"$T/pulled"
+$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$R" "$L/" >"$T/pulled.i"
 rc=$?
+cut -c13- "$T/pulled.i" >"$T/pulled"
 [ "$FIX" = local ] && [ -s "$T/pulled" ] && fixown "$L" "$T/pulled" | sh -s
 [ $rc = 0 ] || { log "pull failed"; exit 4; }
 
@@ -222,7 +234,7 @@ S=$D/state
 G=$S/sync.log
 K=/tmp/sync-contentma.lock
 SSH="ssh -i $D/ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"
-EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
+EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
 T=$S/tmp/check
 mkdir -p "$T" || exit 2
 
@@ -323,8 +335,8 @@ fi
 # be copied: >f / <f is content, .f is only owner or rights.
 if [ ! -d "$K" ]; then
   echo "         vergleiche beide Shares (Trockenlauf, kann ein paar Minuten dauern) ..."
-  if /usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
-    /usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
+  if /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
+    /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
     p=$(grep -c '^[<>]f' "$T/push") q=$(grep -c '^[<>]f' "$T/pull")
     a=$(cat "$T/push" "$T/pull" | grep -c '^\.f')
     if [ $((p + q)) = 0 ]; then ok "beide Shares haben dieselben Dateien und Staende"
@@ -346,7 +358,7 @@ fi
 # group (administrators, everyone): AD users couldn't open it.
 if [ "$NAME" = nas-trm-u301 ]; then
   n=$(find "$L" \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
-    ! -type l \( -user 0 -o -user 1000 -o -group 0 -o -group 100 \) -print 2>/dev/null | tee "$T/owners" | wc -l)
+    ! -type l \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print 2>/dev/null | tee "$T/owners" | wc -l)
   if [ "$n" = 0 ]; then ok "keine Datei in Data-ContentMA gehoert root, jbadmin, administrators oder everyone"
   else
     bad "$n Eintraege gehoeren root/jbadmin statt einem AD-Konto, z.B.:"
@@ -388,12 +400,13 @@ crontab "$C" && /etc/init.d/crond.sh restart >/dev/null
 echo "installed in $D, cron line:"
 crontab -l | grep sync-contentma
 
-# Files copied to nas-trm-u301 by older versions belong to root or jbadmin.
+# Files copied to nas-trm-u301 by older versions, or by a local user, belong
+# to root, jbadmin (1000), the local user 1001 or the group everyone (100).
 # Give them to the AD owner so AD users can open them.
 if [ -d /share/ZFS18_DATA/Data-ContentMA ]; then
   echo "fixing owners of files the old sync copied, this can take a while..."
   find /share/ZFS18_DATA/Data-ContentMA \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
-    \( -user 0 -o -user 1000 -o -group 0 -o -group 100 \) -print | while IFS= read -r f; do
+    \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print | while IFS= read -r f; do
     [ -L "$f" ] && continue
     chown 10022127:10000514 "$f" && if [ -d "$f" ]; then chmod ug+rwx "$f"; else chmod ug+rw "$f"; fi && echo "fixed $f"
   done | wc -l | sed 's/$/ entries fixed/'

@@ -32,8 +32,9 @@ AD_MIN=10000001
 MAX_DELETE=${SYNC_MAX_DELETE:-1000}
 BIN=.sync-recycle
 R=$RHOST:$RDIR/
-# QNAP's own folders: recycle bin, snapshots, thumbnails, upload cache.
-EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
+# QNAP's own folders (recycle bin, snapshots, thumbnails, upload cache) and
+# Office lock files (~$name), which only mean "open on this NAS".
+EXCL="--exclude=/$BIN/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
 RUN=$(date +%Y-%m-%d_%H%M%S)
 T=$S/tmp
 
@@ -49,12 +50,12 @@ exec >>"$G" 2>&1
 log() { echo "$RUN $*"; }
 # Every run that gets the lock ends with one "end rc=..." line, so
 # check-sync.sh can count runs and exit codes.
-rm -f "$T/pushed" "$T/pulled"
+rm -f "$T/pushed" "$T/pulled" "$T/pushed.i" "$T/pulled.i"
 nl=0; nr=0
-files() { { grep -v '/$' "$1" 2>/dev/null || :; } | wc -l | tr -d ' '; }
+files() { { grep '^[<>]f' "$1" 2>/dev/null || :; } | wc -l | tr -d ' '; }
 fin() {
   r=$?
-  log "end rc=$r pushed=$(files "$T/pushed") pulled=$(files "$T/pulled") recycled_local=$nl recycled_remote=$nr"
+  log "end rc=$r pushed=$(files "$T/pushed.i") pulled=$(files "$T/pulled.i") recycled_local=$nl recycled_remote=$nr"
 }
 
 # The lock is held on both NAS, so the two scripts never run at once. A lock
@@ -83,8 +84,10 @@ if [ -n "$RS" ]; then
 fi
 
 # list <src> <out>: one line per entry, "type<TAB>size<TAB>mtime<TAB>path".
+# -8 here and below: rsync writes names with umlauts as they are, not as
+# \#303\#244, so the recycle and owner scripts find the files.
 list() {
-  $RSYNC -r --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
+  $RSYNC -r -8 --list-only $EXCL -e "$SSH" "$1" >"$T/raw" || return 1
   awk '{
     t = substr($1, 1, 1); s = $2; gsub(",", "", s); m = $3 " " $4
     p = $0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", p)
@@ -172,13 +175,22 @@ fi
 # A file either copy overwrites is kept in the recycle folder on its side.
 # This saves a file copied in with an old date while the other side has a
 # newer version. Owners on nas-trm-u301 are fixed even after a partial copy,
-# since the next run won't copy those files again.
-$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format=%n -e "$SSH" "$L/" "$R" >"$T/pushed"
+# since the next run won't copy those files again. %i makes rsync also list
+# files it only gave another owner: the owner from the other side (say a
+# local user on the TS-216) would otherwise stay on nas-trm-u301 unfixed.
+$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$L/" "$R" >"$T/pushed.i"
 rc=$?
-[ "$FIX" = remote ] && [ -s "$T/pushed" ] && fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s
+cut -c13- "$T/pushed.i" >"$T/pushed"
+[ -s "$T/pushed" ] && case $FIX in
+  remote) fixown "$RDIR" "$T/pushed" | $SSH "$RHOST" sh -s ;;
+  # A local user's file here went out as it is; give it the AD owner here too.
+  # The TS-216 gets that owner on its next run.
+  local) fixown "$L" "$T/pushed" | sh -s ;;
+esac
 [ $rc = 0 ] || { log "push failed"; exit 3; }
-$RSYNC -au --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format=%n -e "$SSH" "$R" "$L/" >"$T/pulled"
+$RSYNC -au -8 --numeric-ids --partial $EXCL --backup --backup-dir="$L/$BIN/$RUN" --out-format='%i %n' -e "$SSH" "$R" "$L/" >"$T/pulled.i"
 rc=$?
+cut -c13- "$T/pulled.i" >"$T/pulled"
 [ "$FIX" = local ] && [ -s "$T/pulled" ] && fixown "$L" "$T/pulled" | sh -s
 [ $rc = 0 ] || { log "pull failed"; exit 4; }
 

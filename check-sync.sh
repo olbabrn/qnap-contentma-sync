@@ -17,7 +17,7 @@ S=$D/state
 G=$S/sync.log
 K=/tmp/sync-contentma.lock
 SSH="ssh -i $D/ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"
-EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/"
+EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
 T=$S/tmp/check
 mkdir -p "$T" || exit 2
 
@@ -118,8 +118,8 @@ fi
 # be copied: >f / <f is content, .f is only owner or rights.
 if [ ! -d "$K" ]; then
   echo "         vergleiche beide Shares (Trockenlauf, kann ein paar Minuten dauern) ..."
-  if /usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
-    /usr/bin/rsync -ainu --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
+  if /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$RHOST:$RDIR/" >"$T/push" 2>"$T/err" &&
+    /usr/bin/rsync -ainu8 --numeric-ids $EXCL -e "$SSH" "$RHOST:$RDIR/" "$L/" >"$T/pull" 2>>"$T/err"; then
     p=$(grep -c '^[<>]f' "$T/push") q=$(grep -c '^[<>]f' "$T/pull")
     a=$(cat "$T/push" "$T/pull" | grep -c '^\.f')
     if [ $((p + q)) = 0 ]; then ok "beide Shares haben dieselben Dateien und Staende"
@@ -141,7 +141,7 @@ fi
 # group (administrators, everyone): AD users couldn't open it.
 if [ "$NAME" = nas-trm-u301 ]; then
   n=$(find "$L" \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
-    ! -type l \( -user 0 -o -user 1000 -o -group 0 -o -group 100 \) -print 2>/dev/null | tee "$T/owners" | wc -l)
+    ! -type l \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print 2>/dev/null | tee "$T/owners" | wc -l)
   if [ "$n" = 0 ]; then ok "keine Datei in Data-ContentMA gehoert root, jbadmin, administrators oder everyone"
   else
     bad "$n Eintraege gehoeren root/jbadmin statt einem AD-Konto, z.B.:"
