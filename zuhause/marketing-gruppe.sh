@@ -23,7 +23,7 @@ echo "Gruppe: $(grep ":$GID:" /etc/group)"
 # on every file and also x on every folder, as owner, through one of its
 # groups (/etc/group) or as other. Snapshots and the recycle bin are left out.
 uid=$(id -u "$U")
-gids="$(id -g "$U") $(grep -E "^[^:]*:[^:]*:[0-9]+:(.*,)?$U(,|\$)" /etc/group | cut -d: -f3)"
+gids=$({ id -g "$U"; grep -E "^[^:]*:[^:]*:[0-9]+:(.*,)?$U(,|\$)" /etc/group | cut -d: -f3; } | sort -un | tr '\n' ' ')
 echo "Gruppen-IDs von $U: $gids"
 for e in "$P"/* "$P"/.[!.]* "$P"/..?*; do
   [ -e "$e" ] || continue
