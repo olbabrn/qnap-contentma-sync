@@ -42,20 +42,37 @@ for f in /etc/config/group /etc/group; do
   fi
 done
 echo "Gruppe: $(grep ":$GID:" /etc/group)"
-echo "User:   $(id "$U")"
 
-# Check as the user itself: every file readable and writable, every folder
-# also enterable.
-su "$U" -s /bin/sh -c "cd $P && find . \( -name @Recently-Snapshot -o -name @Recycle \) -prune -o -print 2>/dev/null |
-  while IFS= read -r f; do
-    if [ -d \"\$f\" ]; then [ -r \"\$f\" ] && [ -w \"\$f\" ] && [ -x \"\$f\" ] || echo \"\$f\"
-    else [ -r \"\$f\" ] && [ -w \"\$f\" ] || echo \"\$f\"; fi
-  done" >/tmp/marketing.bad
-n=$(wc -l </tmp/marketing.bad)
-if [ "$n" = 0 ]; then echo "OK: $U kann alles in Public lesen und schreiben"
+# Check from the owners and rights (no su on QTS): marketing needs r and w
+# on every file and also x on every folder, as owner, through one of its
+# groups (/etc/group) or as other. Snapshots and the recycle bin are left out.
+uid=$(id -u "$U")
+gids="$(id -g "$U") $(grep -E "^[^:]*:[^:]*:[0-9]+:(.*,)?$U(,|\$)" /etc/group | cut -d: -f3)"
+echo "Gruppen-IDs von $U: $gids"
+for e in "$P"/* "$P"/.[!.]* "$P"/..?*; do
+  [ -e "$e" ] || continue
+  case ${e##*/} in @Recently-Snapshot | @Recycle) continue ;; esac
+  ls -lndR "$e" 2>/dev/null; [ -d "$e" ] && ls -lnR "$e" 2>/dev/null
+done | awk -v uid="$uid" -v gids=" $gids " '
+  /^\// && /:$/ { dir = substr($0, 1, length($0) - 1); next }
+  NF < 8 || $1 !~ /^[-d]/ { next }
+  {
+    p = $1
+    if ($3 == uid) b = substr(p, 2, 3)
+    else if (index(gids, " " $4 " ")) b = substr(p, 5, 3)
+    else b = substr(p, 8, 3)
+    ok = substr(b, 1, 1) == "r" && substr(b, 2, 1) == "w"
+    if (substr(p, 1, 1) == "d") ok = ok && substr(b, 3, 1) ~ /[xst]/
+    n++
+    if (!ok) { bad++; if (bad <= 5) print "  " $0 (dir == "" ? "" : "   in " dir) }
+  }
+  END { print "GEPRUEFT " n + 0 " " bad + 0 }' >/tmp/marketing.check
+set -- $(sed -n 's/^GEPRUEFT //p' /tmp/marketing.check)
+if [ "${1:-0}" = 0 ]; then echo "FEHLER: nichts geprueft, ist $P leer oder nicht lesbar?"
+elif [ "$2" = 0 ]; then echo "OK: $U kann alle $1 Eintraege in Public lesen und schreiben"
 else
-  echo "FEHLER: $U kommt an $n Eintraege nicht ran, z.B.:"
-  head -5 /tmp/marketing.bad | while IFS= read -r f; do ls -lnd "$P/${f#./}"; done
+  echo "FEHLER: $U kommt an $2 von $1 Eintraegen nicht ran, z.B.:"
+  grep -v '^GEPRUEFT ' /tmp/marketing.check
 fi
 __SYNC_SCRIPT__
 mv -f /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh.new /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh && chmod 755 /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh
