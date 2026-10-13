@@ -2,7 +2,7 @@
 
 Syncs `/share/ZFS18_DATA/Data-ContentMA` on nas-trm-u301 (10.0.0.1) with `/share/CACHEDEV1_DATA/Public` on the TS-216 nas-trm-u302 (10.0.0.101).
 
-Both NAS run the sync. The TS-216 runs `sync-contentma.sh` every 30 minutes. nas-trm-u301 runs `sync-contentma-u301.sh` every 8 hours, which is the same script with the two sides swapped. If one NAS has a broken cron or a dead script, the other one still syncs.
+Both NAS run the sync. The TS-216 runs `sync-contentma.sh` every 30 minutes. nas-trm-u301 runs `sync-contentma-u301.sh` every 8 hours at :15 (so it doesn't start together with the TS-216), which is the same script with the two sides swapped. If one NAS has a broken cron or a dead script, the other one still syncs.
 
 Each run pushes local changes to the other side, then pulls. With `rsync -u` the newer file wins. A file with the same size and mtime on both sides is skipped.
 
@@ -19,7 +19,7 @@ So a file deleted on the TS-216 while it was away is moved to the recycle folder
 - More than 1000 file deletes in one run, or one side with no files at all, stops the run with exit code 5 and syncs nothing. Check that both shares are mounted. To let a large delete through once, run `SYNC_ALLOW_MASS_DELETE=1 /share/CACHEDEV1_DATA/scripts/sync-contentma.sh`.
 - To start over, delete `state.local` and `state.remote` on both NAS. The next run then works like the first one.
 
-The log is `scripts/state/sync.log` on each NAS (`/share/CACHEDEV1_DATA/scripts` on the TS-216, `/share/ZFS18_DATA/scripts` on nas-trm-u301). It keeps the last 14 days and at most 10 MB. It lists every recycled file and why a run stopped. `local` lines are files on that NAS, `remote` lines are files on the other one.
+The log is `scripts/state/sync.log` on each NAS (`/share/CACHEDEV1_DATA/scripts` on the TS-216, `/share/ZFS18_DATA/scripts` on nas-trm-u301). It keeps the last 14 days and at most 10 MB. It lists every recycled file and why a run stopped, and each run ends with a line like `end rc=0 pushed=3 pulled=1 recycled_local=0 recycled_remote=0`. `local` lines are files on that NAS, `remote` lines are files on the other one.
 
 ## Logins and owners
 
@@ -61,10 +61,18 @@ To test by hand:
 /share/CACHEDEV1_DATA/scripts/sync-contentma.sh; echo $?
 ```
 
+## Checking
+
+`check-sync.sh [hours]` on either NAS reads the last hours of the log (default 12) and prints OK, WARNUNG or FEHLER for: the cron line, runs and their exit codes, rsync errors, the age of the last good run and of the state, a stale lock, and an rsync dry run in both directions that lists what is still not the same on both shares. On nas-trm-u301 it also looks for files owned by root or jbadmin. Exit code 1 means FEHLER.
+
+`pruefen/` holds read-only checks run from the TS-216 for both NAS: `nachtcheck.sh [hours]` reports what the sync did (cron, state age, log, recycle folders, changed files, AD owners on nas-trm-u301, dry run) and `vergleich.sh <path>...` shows paths side by side with checksum, owner and recycle copies. `pruefen/PRUEFEN.md` (German) has the steps and SMB test cases from a user PC; paste `pruefen/paste-pruefen-ts216.txt` to install them.
+
 ## Limits
 
 - A file deleted on one side and changed on the other comes back.
 - Symlinks are copied but deletes of symlinks don't sync.
+- Rights (modes) are not synced, only owners: QTS and Windows ACLs on each NAS keep their own. New files get group read and write on the other side, and on the TS-216 a file that comes back with the AD owner gets group read and write so marketing (in a local group 10000514) keeps access.
+- Office lock files (`~$name`) are not synced: they only say a file is open on that NAS.
 - If both sides change the same file between runs, the newer mtime wins and the other edit is lost.
 - Both NAS need correct time (NTP).
 - If the other NAS blocks ICMP, remove the `ping` line.

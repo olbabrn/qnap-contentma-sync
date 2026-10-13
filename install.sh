@@ -5,7 +5,8 @@ D=$(cd "$(dirname "$0")" && pwd)
 C=/etc/config/crontab
 [ "$(id -u)" = 0 ] || { echo "run this as admin"; exit 1; }
 if [ -d /share/ZFS18_DATA/Data-ContentMA ]; then
-  JOB="0 */8 * * * $D/sync-contentma-u301.sh"
+  # At :15, so it doesn't start together with the TS-216's :00 run.
+  JOB="15 */8 * * * $D/sync-contentma-u301.sh"
   OTHER=10.0.0.101
 elif [ -d /share/CACHEDEV1_DATA/Public ]; then
   JOB="*/30 * * * * $D/sync-contentma.sh"
@@ -13,7 +14,7 @@ elif [ -d /share/CACHEDEV1_DATA/Public ]; then
 else
   echo "no Data-ContentMA or Public share here"; exit 1
 fi
-chmod 755 "$D"/sync-contentma*.sh || exit 1
+chmod 755 "$D"/*.sh || exit 1
 
 # Replace any old sync line, keep everything else.
 cp "$C" "$C.bak" || exit 1
@@ -24,14 +25,15 @@ crontab "$C" && /etc/init.d/crond.sh restart >/dev/null
 echo "installed in $D, cron line:"
 crontab -l | grep sync-contentma
 
-# Files copied to nas-trm-u301 by older versions belong to root or jbadmin.
+# Files copied to nas-trm-u301 by older versions, or by a local user, belong
+# to root, jbadmin (1000), the local user 1001 or the group everyone (100).
 # Give them to the AD owner so AD users can open them.
 if [ -d /share/ZFS18_DATA/Data-ContentMA ]; then
   echo "fixing owners of files the old sync copied, this can take a while..."
   find /share/ZFS18_DATA/Data-ContentMA \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
-    \( -user 0 -o -user 1000 -o -group 0 -o -group 100 \) -print | while IFS= read -r f; do
+    \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print | while IFS= read -r f; do
     [ -L "$f" ] && continue
-    chown 10022127:10000514 "$f" && if [ -d "$f" ]; then chmod ug+rwx "$f"; else chmod ug+rw "$f"; fi && echo "fixed $f"
+    chown 10022127:10000514 "$f" && echo "fixed $f"
   done | wc -l | sed 's/$/ entries fixed/'
 fi
 

@@ -1,0 +1,155 @@
+set +H 2>/dev/null; D=/share/CACHEDEV1_DATA/scripts
+cat >$D/nachtcheck.sh <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# Read-only: what did the sync do on both NAS in the last <hours>, and are
+# both shares the same now? Run as admin on the TS-216:
+#   nachtcheck.sh [hours]   default 16
+H=${1:-16}
+case $H in '' | *[!0-9]*) echo "Aufruf: $0 [Stunden]"; exit 2 ;; esac
+D=/share/CACHEDEV1_DATA/scripts
+L=/share/CACHEDEV1_DATA/Public
+U=admin@10.0.0.1
+RD=/share/ZFS18_DATA/scripts
+R=/share/ZFS18_DATA/Data-ContentMA
+SSH="ssh -i $D/ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"
+EXCL="--exclude=/.sync-recycle/ --exclude=/@Recycle/ --exclude=/@Recently-Snapshot/ --exclude=/.@upload_cache/ --exclude=.@__thumb/ --exclude=.streams/ --exclude=~\$*"
+CUT=$(date -d "@$(($(date +%s) - H * 3600))" +%Y-%m-%d_%H%M%S)
+M=$((H * 60))
+
+sh "$D/nacht-seite.sh" "TS-216 (nas-trm-u302)" "$D" "$L" "$CUT" "$M" 0
+$SSH "$U" sh -s -- nas-trm-u301 "$RD" "$R" "$CUT" "$M" 1 <"$D/nacht-seite.sh" ||
+  echo "FEHLER: keine ssh-Verbindung zu nas-trm-u301 (Kabel 10.0.0.x? ssh-Key?)"
+
+echo
+echo "################ Vergleich jetzt (Trockenlauf, kopiert nichts) ################"
+if [ -d /tmp/sync-contentma.lock ]; then
+  echo "Ein Sync laeuft gerade, Vergleich uebersprungen. Spaeter nochmal."
+  exit 0
+fi
+echo "dauert ein paar Minuten ..."
+T=/tmp/nacht.$$
+/usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$L/" "$U:$R/" >$T.push 2>$T.err &&
+  /usr/bin/rsync -rltgoD -inu8 --numeric-ids $EXCL -e "$SSH" "$U:$R/" "$L/" >$T.pull 2>>$T.err || {
+  echo "FEHLER: rsync-Vergleich fehlgeschlagen:"; head -10 $T.err; rm -f $T.*; exit 1; }
+p=$(grep -c '^[<>]f' $T.push) q=$(grep -c '^[<>]f' $T.pull) a=$(cat $T.push $T.pull | grep -c '^\.f')
+echo "TS-216 -> u301 noch zu kopieren: $p Dateien"
+grep '^[<>]f' $T.push | head -30 | sed 's/^/    /'
+echo "u301 -> TS-216 noch zu kopieren: $q Dateien"
+grep '^[<>]f' $T.pull | head -30 | sed 's/^/    /'
+echo "gleicher Inhalt, nur Besitzer/Rechte anders: $a Dateien"
+cat $T.push $T.pull | grep '^\.f' | head -10 | sed 's/^/    /'
+if [ $((p + q)) = 0 ]; then echo "OK: beide Shares haben dieselben Dateien mit denselben Staenden"
+else echo "Hinweis: was seit dem letzten Lauf geaendert wurde, steht hier auch. Nach dem naechsten Lauf (oder sync-contentma.sh von Hand) nochmal pruefen."; fi
+rm -f $T.*
+__SYNC_SCRIPT__
+cat >$D/nacht-seite.sh <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# Read-only report for one NAS. nachtcheck.sh runs it here and on the other NAS.
+# nacht-seite.sh <name> <scripts dir> <share> <since YYYY-MM-DD_HHMMSS> <minutes> <u301: 1>
+n=$1 d=$2 s=$3 cut=$4 min=$5 ad=$6
+echo
+echo "################ $n ################"
+echo "Uhrzeit jetzt: $(date '+%Y-%m-%d %H:%M:%S'), ausgewertet ab $cut"
+echo "--- Cron"
+crontab -l 2>/dev/null | grep sync-contentma || echo "FEHLER: keine Cron-Zeile mit sync-contentma"
+echo "--- Letzter guter Abgleich (state wird am Ende jedes guten Laufs geschrieben, egal von welcher Seite)"
+stat -c '%y  %n' "$d/state/state.local" 2>/dev/null || echo "FEHLER: keine $d/state/state.local"
+echo "--- Lock"
+if [ -d /tmp/sync-contentma.lock ]; then
+  echo "Lock gesetzt seit $(date -d "@$(cat /tmp/sync-contentma.lock/t 2>/dev/null || echo 0)" '+%Y-%m-%d %H:%M'): ein Sync laeuft gerade (oder ein abgebrochener hat ihn liegen lassen)"
+else
+  echo "kein Lock, gerade laeuft kein Sync"
+fi
+echo "--- Log seit $cut"
+echo "    (jeder Lauf endet mit "end rc=...", rc=0 ist gut; local = dieses NAS, remote = das andere)"
+if [ -f "$d/state/sync.log" ]; then
+  # rsync/ssh messages have no time stamp; they belong to the next stamped line.
+  awk -v c="$cut" '
+    /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9]+ / {
+      if ($1 >= c) { for (i = 1; i <= np; i++) print "    " p[i]; print "    " $0; k++ }
+      np = 0; next
+    }
+    { p[++np] = $0 }
+    END { for (i = 1; i <= np; i++) print "    " p[i]; if (!k && !np) print "    (keine Eintraege)" }' "$d/state/sync.log" >/tmp/nacht.log
+  head -60 /tmp/nacht.log
+  t=$(wc -l </tmp/nacht.log); [ "$t" -gt 60 ] && echo "    ... $t Zeilen, ganz: awk-Ausgabe in /tmp/nacht.log"
+  e=$(grep -ciE 'failed|stopped|could not|rsync error|denied|not found|timed out|refused' /tmp/nacht.log)
+  if [ "$e" -gt 0 ]; then echo "FEHLER: $e Fehlerzeilen im Log seit $cut"; else echo "OK: keine Fehlerzeilen im Log seit $cut"; fi
+else
+  echo "    kein Log $d/state/sync.log"
+fi
+echo "--- .sync-recycle seit $cut (ein Ordner je Lauf, der hier etwas ersetzt oder geloescht hat)"
+ls "$s/.sync-recycle" 2>/dev/null | awk -v c="$cut" '$0 >= c' >/tmp/nacht.bin
+if [ -s /tmp/nacht.bin ]; then
+  while IFS= read -r r; do echo "    $r: $(find "$s/.sync-recycle/$r" -type f | wc -l) Dateien"; done </tmp/nacht.bin
+else
+  echo "    keine"
+fi
+echo "--- Dateien, die seit $cut hier angekommen oder geaendert sind (ctime)"
+find "$s" \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle -o -name .@__thumb -o -name .@upload_cache \) -prune -o \
+  -type f -cmin -"$min" -print 2>/dev/null >/tmp/nacht.files
+echo "    $(wc -l </tmp/nacht.files) Dateien, die ersten 40 (Datum = Aenderungszeit der Datei selbst):"
+head -40 /tmp/nacht.files | while IFS= read -r f; do
+  echo "    $(stat -c '%y' "$f" | cut -c1-16) $(stat -c '%s' "$f") ${f#$s/}"
+done
+if [ "$ad" = 1 ]; then
+  echo "--- Besitzer: Dateien, die root, jbadmin, 1001 bzw. administrators/everyone gehoeren (AD-User kommen da nicht ran)"
+  find "$s" \( -name @Recently-Snapshot -o -name @Recycle -o -name .sync-recycle \) -prune -o \
+    ! -type l \( -user 0 -o -user 1000 -o -user 1001 -o -group 0 -o -group 100 \) -print 2>/dev/null >/tmp/nacht.own
+  if [ -s /tmp/nacht.own ]; then
+    echo "FEHLER: $(wc -l </tmp/nacht.own) Eintraege, z.B.:"
+    head -5 /tmp/nacht.own | while IFS= read -r f; do echo "    $(ls -lnd "$f")"; done
+  else
+    echo "OK: alle haben AD-Besitzer und AD-Gruppe"
+  fi
+fi
+__SYNC_SCRIPT__
+cat >$D/vergleich.sh <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# Shows one or more paths (relative to the share) on both NAS side by side.
+# Run as admin on the TS-216, quote names with spaces:
+#   vergleich.sh "_synctest/test 1.txt" _synctest
+[ $# -gt 0 ] || { echo "Aufruf: $0 \"Pfad/in/der/Share\" ..."; exit 2; }
+D=/share/CACHEDEV1_DATA/scripts
+SSH="ssh -i $D/ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile=$D/ssh/known_hosts -o StrictHostKeyChecking=yes"
+T=/tmp/vgl.$$
+printf '%s\n' "$@" | sh "$D/vgl-seite.sh" /share/CACHEDEV1_DATA/Public >$T.ts
+printf '%s\n' "$@" >$T.paths
+$SSH admin@10.0.0.1 "cat >/tmp/vgl-seite.sh" <"$D/vgl-seite.sh" &&
+  $SSH admin@10.0.0.1 sh /tmp/vgl-seite.sh /share/ZFS18_DATA/Data-ContentMA <$T.paths >$T.u301 ||
+  { echo "FEHLER: keine ssh-Verbindung zu nas-trm-u301"; rm -f $T.*; exit 1; }
+awk -F'|' '
+  FILENAME == ARGV[1] { ts[FNR] = $0; next }
+  {
+    split(ts[FNR], a, "|")
+    print $1
+    printf "  TS-216 : %-6s %-32s %10s %s  %s %s%s\n", a[2], a[3], a[4], a[5], a[6], a[7], a[8] == "" ? "" : "  in .sync-recycle: " a[8]
+    printf "  u301   : %-6s %-32s %10s %s  %s %s%s\n", $2, $3, $4, $5, $6, $7, $8 == "" ? "" : "  in .sync-recycle: " $8
+    if (a[2] == "fehlt" && $2 == "fehlt") print "  => auf beiden Seiten weg"
+    else if (a[2] != $2) print "  => UNTERSCHIED: nur auf einer Seite"
+    else if (a[3] != $3) print "  => UNTERSCHIED: Inhalt verschieden"
+    else print "  => gleich"
+    print ""
+  }' $T.ts $T.u301
+rm -f $T.*
+__SYNC_SCRIPT__
+cat >$D/vgl-seite.sh <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# vgl-seite.sh <share>, paths on stdin: one line per path with
+# path|state|md5|size|mtime|uid:gid (names)|mode|copies in .sync-recycle
+b=$1
+while IFS= read -r p; do
+  f="$b/$p"
+  if [ -f "$f" ]; then
+    st=Datei m=$(md5sum <"$f" | cut -c1-32) z="$(stat -c %s "$f")|$(stat -c %y "$f" | cut -c1-16)"
+  elif [ -d "$f" ]; then
+    st=Ordner m="$(find "$f" -type f | wc -l) Dateien" z="|"
+  else
+    st=fehlt m=- z="|"
+  fi
+  [ "$st" = fehlt ] && o="|" || o="$(stat -c '%u:%g (%U:%G)|%a' "$f")"
+  r=$(ls -d "$b"/.sync-recycle/*/"$p" 2>/dev/null | sed "s|^$b/.sync-recycle/||; s|/.*||" | tr '\n' ' ')
+  echo "$p|$st|$m|$z|$o|$r"
+done
+__SYNC_SCRIPT__
+chmod 755 $D/nachtcheck.sh $D/nacht-seite.sh $D/vergleich.sh $D/vgl-seite.sh && echo 'Pruef-Skripte installiert'

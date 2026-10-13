@@ -1,0 +1,101 @@
+set +H 2>/dev/null
+cat >/share/CACHEDEV1_DATA/scripts/homenet.sh.new <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# Lets the laptop on eth0 (10.0.0.0/24, DHCP from the TS-216) out to the
+# internet through eth1, with NAT. Always on, at home and in the office.
+# Cron runs this every minute, so the rules come back after a reboot or a
+# firewall reload; when they are all there it does nothing.
+LAN=${HOMENET_LAN:-eth0}
+WAN=${HOMENET_WAN:-eth1}
+NET=${HOMENET_NET:-10.0.0.0/24}
+IPT=${HOMENET_IPT:-iptables}
+
+[ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || echo 1 >/proc/sys/net/ipv4/ip_forward
+# rule <table> <chain> <rule...>: put it at the top unless it is there.
+rule() {
+  t=$1; c=$2; shift 2
+  $IPT -t "$t" -C "$c" "$@" 2>/dev/null || $IPT -t "$t" -I "$c" "$@"
+}
+rule nat POSTROUTING -s "$NET" -o "$WAN" -j MASQUERADE
+rule filter FORWARD -i "$WAN" -o "$LAN" -d "$NET" -m state --state ESTABLISHED,RELATED -j ACCEPT
+rule filter FORWARD -i "$LAN" -o "$WAN" -s "$NET" -j ACCEPT
+
+# Samba must run so the laptop can mount \\10.0.0.101\Public. If smbd is gone
+# for 20 seconds while SMB is switched on in QTS, put root back as owner of
+# Samba's runtime dirs (smbd refuses to start when they belong to anyone else,
+# which is what stopped it on 2026-10-13) and start it again.
+SAMBA_ON=$( (/sbin/getcfg Samba Enable -u -d TRUE) 2>/dev/null || echo TRUE)
+if [ "${HOMENET_SMB:-1}" = 1 ] && [ "$SAMBA_ON" = TRUE ] && ! pidof smbd >/dev/null 2>&1; then
+  sleep 20
+  if ! pidof smbd >/dev/null 2>&1; then
+    chown -R 0:0 /usr/local/samba/var/
+    /etc/init.d/smb.sh start </dev/null >/dev/null 2>&1
+    echo "$(date '+%Y-%m-%d %H:%M:%S') smbd lief nicht, neu gestartet" >>/share/CACHEDEV1_DATA/scripts/state/homenet.log
+  fi
+fi
+__SYNC_SCRIPT__
+mv -f /share/CACHEDEV1_DATA/scripts/homenet.sh.new /share/CACHEDEV1_DATA/scripts/homenet.sh && chmod 755 /share/CACHEDEV1_DATA/scripts/homenet.sh
+cat >/share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh.new <<'__SYNC_SCRIPT__'
+#!/bin/sh
+# Gives the local user marketing read and write on Public on the TS-216
+# through the group: files there belong to group 10000514 (AD Domain Users,
+# kept by the sync with group read and write), and the TS-216 is not in the
+# domain, so it gets a local group with that ID and marketing in it.
+# Running it again is safe. New SMB sessions pick it up; reconnect the drive.
+P=/share/CACHEDEV1_DATA/Public
+U=${1:-marketing}
+GID=10000514
+id "$U" >/dev/null 2>&1 || { echo "FEHLER: kein User $U"; exit 1; }
+for f in /etc/config/group /etc/group; do
+  [ -f "$f" ] || continue
+  if grep -q "^[^:]*:[^:]*:$GID:" "$f"; then
+    grep "^[^:]*:[^:]*:$GID:" "$f" | grep -qE "[:,]$U(,|\$)" ||
+      sed -i "/^[^:]*:[^:]*:$GID:/ { s/:\$/:$U/; t; s/\$/,$U/ }" "$f"
+  else
+    echo "ad-domain-users:x:$GID:$U" >>"$f"
+  fi
+done
+echo "Gruppe: $(grep ":$GID:" /etc/group)"
+
+# Check from the owners and rights (no su on QTS): marketing needs r and w
+# on every file and also x on every folder, as owner, through one of its
+# groups (/etc/group) or as other. Snapshots, the recycle bin and the sync's
+# own .sync-recycle (old versions, readable for everyone, emptied by admin)
+# are left out.
+uid=$(id -u "$U")
+gids=$({ id -g "$U"; grep -E "^[^:]*:[^:]*:[0-9]+:(.*,)?$U(,|\$)" /etc/group | cut -d: -f3; } | sort -un | tr '\n' ' ')
+echo "Gruppen-IDs von $U: $gids"
+for e in "$P"/* "$P"/.[!.]* "$P"/..?*; do
+  [ -e "$e" ] || continue
+  case ${e##*/} in @Recently-Snapshot | @Recycle | .sync-recycle) continue ;; esac
+  echo "@TOP"; ls -lndR "$e" 2>/dev/null; [ -d "$e" ] && ls -lnR "$e" 2>/dev/null
+done | awk -v uid="$uid" -v gids=" $gids " '
+  $0 == "@TOP" { dir = ""; next }
+  /^\// && /:$/ { dir = substr($0, 1, length($0) - 1); next }
+  NF < 8 || $1 !~ /^[-d]/ { next }
+  {
+    p = $1
+    if ($3 == uid) b = substr(p, 2, 3)
+    else if (index(gids, " " $4 " ")) b = substr(p, 5, 3)
+    else b = substr(p, 8, 3)
+    ok = substr(b, 1, 1) == "r" && substr(b, 2, 1) == "w"
+    if (substr(p, 1, 1) == "d") ok = ok && substr(b, 3, 1) ~ /[xst]/
+    n++
+    if (!ok) { bad++; if (bad <= 5) print "  " $0 (dir == "" ? "" : "   in " dir) }
+  }
+  END { print "GEPRUEFT " n + 0 " " bad + 0 }' >/tmp/marketing.check
+set -- $(sed -n 's/^GEPRUEFT //p' /tmp/marketing.check)
+if [ "${1:-0}" = 0 ]; then echo "FEHLER: nichts geprueft, ist $P leer oder nicht lesbar?"
+elif [ "$2" = 0 ]; then echo "OK: $U kann alle $1 Eintraege in Public lesen und schreiben"
+else
+  echo "FEHLER: $U kommt an $2 von $1 Eintraegen nicht ran, z.B.:"
+  grep -v '^GEPRUEFT ' /tmp/marketing.check
+fi
+__SYNC_SCRIPT__
+mv -f /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh.new /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh && chmod 755 /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh
+cp /etc/config/crontab /etc/config/crontab.bak && grep -v homenet.sh /etc/config/crontab.bak >/tmp/crontab.new && echo "* * * * * /share/CACHEDEV1_DATA/scripts/homenet.sh" >>/tmp/crontab.new && cat /tmp/crontab.new >/etc/config/crontab && rm /tmp/crontab.new && crontab /etc/config/crontab && /etc/init.d/crond.sh restart >/dev/null
+echo "=== Cron"; crontab -l | grep -e homenet -e sync-contentma
+/share/CACHEDEV1_DATA/scripts/homenet.sh
+echo "=== NAT"; iptables -t nat -S POSTROUTING | grep 10.0.0.0; iptables -S FORWARD | grep 10.0.0.0; cat /proc/sys/net/ipv4/ip_forward
+echo "=== marketing"; rm -f /share/CACHEDEV1_DATA/scripts/marketing-acl.sh
+/share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh
