@@ -2,10 +2,12 @@
 
 Zu Hause steckt der Laptop an eth0 (10.0.0.101). Er bekommt per DHCP eine 10.0.0.2–100, das ist schon eingerichtet. eth1 hängt am Heimrouter und bekommt per DHCP eine Adresse und das Default-Gateway. Der Laptop soll das SMB-Share nutzen und über den TS-216 ins Internet kommen, also auch VPN, Teams und Updates wie im Büro.
 
-Ein Paste-Block auf dem TS-216 (`ssh admin@192.168.16.188`, ganzen Inhalt von `paste-zuhause-ts216.txt` einfügen) erledigt zwei Dinge:
+Ein Paste-Block auf dem TS-216 (`ssh admin@192.168.16.188`, ganzen Inhalt von `paste-zuhause-ts216.txt` einfügen) erledigt drei Dinge:
 
 1. **marketing darf alles in Public lesen und schreiben.** Die Dateien gehören wegen u301 dem AD-Konto `10022127:10000514` und haben Gruppenrechte rw (770 oder 660). Der Sync sorgt auf u301 dafür und bringt das mit auf den TS-216. Der TS-216 ist nicht in der Domäne. Deshalb bekommt er in `/etc/config/group` eine lokale Gruppe `ad-domain-users` mit derselben ID 10000514, und marketing ist darin Mitglied. Damit gelten für marketing die Gruppenrechte, auch für jede Datei, die später vom Sync kommt. An Besitzern, Rechten und am Sync ändert sich nichts. Der Block prüft danach als marketing jede Datei und jeden Ordner. Ein schon verbundenes Laufwerk muss danach einmal neu verbunden werden.
 2. **NAT ins Internet, immer an.** `homenet.sh` läuft jede Minute aus dem Cron und sorgt für MASQUERADE von 10.0.0.0/24 auf eth1 und für die Weiterleitung eth0 -> eth1 mit den Antworten zurück. Fehlt eine Regel, etwa nach einem Neustart oder wenn QTS die Firewall neu lädt, setzt er sie wieder. QTS-eigene Ketten wie `SYSNAT` bleiben unberührt. Zu Hause sind SMB, ssh und die Web-Oberfläche des NAS damit auch aus dem Heimnetz erreichbar, geschützt nur durch die Passwörter.
+
+3. **SMB läuft immer.** Fällt Samba aus und ist SMB in QTS eingeschaltet, startet `homenet.sh` es nach 20 Sekunden wieder und setzt vorher root als Besitzer von `/usr/local/samba/var`. Am 13.10. lief smbd nicht, weil diese Ordner `marketing` gehörten; smbd startet dann nicht. Nur `homenet.sh` erneuern: `paste-homenet-ts216.txt`. Neustarts stehen in `/share/CACHEDEV1_DATA/scripts/state/homenet.log`.
 
 ## Was nach dem Einfügen erscheinen muss
 

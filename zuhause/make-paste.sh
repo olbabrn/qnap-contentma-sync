@@ -20,3 +20,19 @@ echo "=== marketing"; rm -f /share/CACHEDEV1_DATA/scripts/marketing-acl.sh
 /share/CACHEDEV1_DATA/scripts/marketing-gruppe.sh
 EOF2
 } >paste-zuhause-ts216.txt
+
+# paste-homenet-ts216.txt: only homenet.sh plus its cron line, for updates.
+{
+  echo "set +H 2>/dev/null"
+  echo "cat >/share/CACHEDEV1_DATA/scripts/homenet.sh.new <<'__SYNC_SCRIPT__'"
+  cat homenet.sh
+  echo "__SYNC_SCRIPT__"
+  echo "mv -f /share/CACHEDEV1_DATA/scripts/homenet.sh.new /share/CACHEDEV1_DATA/scripts/homenet.sh && chmod 755 /share/CACHEDEV1_DATA/scripts/homenet.sh"
+  cat <<'EOF2'
+grep -q /share/CACHEDEV1_DATA/scripts/homenet.sh /etc/config/crontab || { echo "* * * * * /share/CACHEDEV1_DATA/scripts/homenet.sh" >>/etc/config/crontab && crontab /etc/config/crontab && /etc/init.d/crond.sh restart >/dev/null; }
+/share/CACHEDEV1_DATA/scripts/homenet.sh
+echo "=== Cron"; crontab -l | grep -e homenet -e sync-contentma
+echo "=== NAT"; iptables -t nat -S POSTROUTING | grep 10.0.0.0; cat /proc/sys/net/ipv4/ip_forward
+echo "=== SMB"; pidof smbd >/dev/null && echo "smbd laeuft" || echo "FEHLER: smbd laeuft nicht"
+EOF2
+} >paste-homenet-ts216.txt
